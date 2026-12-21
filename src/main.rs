@@ -11,5 +11,5 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    runtime.block_on(comfyui_workflow_mcp::startup::run())
+    runtime.block_on(comfyui_workflow_mcp::run())
 }

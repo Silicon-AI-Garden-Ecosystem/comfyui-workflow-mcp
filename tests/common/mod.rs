@@ -11,31 +11,31 @@ use std::time::Duration;
 use serde_json::Value as Json;
 use tempfile::TempDir;
 
-pub struct Session {
-    pub responses: Vec<Json>,
-    pub stderr: String,
+pub(super) struct Session {
+    pub(super) responses: Vec<Json>,
+    pub(super) stderr: String,
 }
 
-pub fn workflows_dir() -> PathBuf {
+pub(super) fn workflows_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("sim/workflows")
 }
 
 // The config path is fixed,
 // so `XDG_CONFIG_HOME` is the only lever that isolates a test from the user's real configuration.
-pub fn xdg_config_home(dir: &Path) -> PathBuf {
+pub(super) fn xdg_config_home(dir: &Path) -> PathBuf {
     dir.join("xdg")
 }
 
-pub fn write_config(dir: &Path) -> PathBuf {
+pub(super) fn write_config(dir: &Path) -> PathBuf {
     write_config_extra(dir, "")
 }
 
-// The same config plus extra text in `[descriptions]`; the host list stays in `env.toml`.
-pub fn write_config_extra(dir: &Path, extra: &str) -> PathBuf {
+// Lets a test override tool descriptions without restating hosts or paths.
+pub(super) fn write_config_extra(dir: &Path, extra: &str) -> PathBuf {
     write_config_for(dir, &workflows_dir(), extra)
 }
 
-pub fn write_config_for(dir: &Path, workflows: &Path, extra: &str) -> PathBuf {
+pub(super) fn write_config_for(dir: &Path, workflows: &Path, extra: &str) -> PathBuf {
     let config_dir = xdg_config_home(dir).join("comfyui-workflow-mcp");
     std::fs::create_dir_all(&config_dir).unwrap();
 
@@ -62,7 +62,7 @@ pub fn write_config_for(dir: &Path, workflows: &Path, extra: &str) -> PathBuf {
 // Appends a table after `[descriptions]`,
 // a fresh header keeps the previous keys where they were,
 // so a test can override one message without restating the rest.
-pub fn append_to_config(dir: &Path, text: &str) {
+pub(super) fn append_to_config(dir: &Path, text: &str) {
     let path = xdg_config_home(dir)
         .join("comfyui-workflow-mcp")
         .join("config.toml");
@@ -72,13 +72,13 @@ pub fn append_to_config(dir: &Path, text: &str) {
     std::fs::write(path, body).unwrap();
 }
 
-pub fn session(requests: &[&str]) -> Session {
+pub(super) fn session(requests: &[&str]) -> Session {
     let dir = TempDir::new().unwrap();
     write_config(dir.path());
     session_in(dir.path(), requests)
 }
 
-pub fn session_in(dir: &Path, requests: &[&str]) -> Session {
+pub(super) fn session_in(dir: &Path, requests: &[&str]) -> Session {
     let mut child = Command::new(env!("CARGO_BIN_EXE_comfyui-workflow-mcp"))
         .env("HOME", dir)
         .env("XDG_CONFIG_HOME", xdg_config_home(dir))
@@ -137,10 +137,10 @@ pub fn session_in(dir: &Path, requests: &[&str]) -> Session {
     Session { responses, stderr }
 }
 
-pub const INIT: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2026-07-28","capabilities":{},"clientInfo":{"name":"stdio-test","version":"0"}}}"#;
-pub const LIST: &str = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#;
+pub(super) const INIT: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2026-07-28","capabilities":{},"clientInfo":{"name":"stdio-test","version":"0"}}}"#;
+pub(super) const LIST: &str = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#;
 
-pub fn call(id: u32, name: &str, arguments: Json) -> String {
+pub(super) fn call(id: u32, name: &str, arguments: Json) -> String {
     serde_json::json!({
         "jsonrpc": "2.0",
         "id": id,
@@ -150,7 +150,7 @@ pub fn call(id: u32, name: &str, arguments: Json) -> String {
     .to_string()
 }
 
-pub fn ids(session: &Session) -> Vec<u64> {
+pub(super) fn ids(session: &Session) -> Vec<u64> {
     let mut ids: Vec<u64> = session
         .responses
         .iter()
@@ -164,14 +164,14 @@ pub fn ids(session: &Session) -> Vec<u64> {
     ids
 }
 
-pub fn text_of(response: &Json) -> &str {
+pub(super) fn text_of(response: &Json) -> &str {
     response["result"]["content"][0]["text"]
         .as_str()
         .unwrap_or_else(|| panic!("no text content: {response}"))
 }
 
 // A schema with no required field omits the key entirely.
-pub fn required_fields(tool: &Json) -> Vec<String> {
+pub(super) fn required_fields(tool: &Json) -> Vec<String> {
     tool["inputSchema"]["required"]
         .as_array()
         .map(|names| {
@@ -183,7 +183,7 @@ pub fn required_fields(tool: &Json) -> Vec<String> {
         .unwrap_or_default()
 }
 
-pub fn body_of(session: &Session, id: u64) -> Json {
+pub(super) fn body_of(session: &Session, id: u64) -> Json {
     let response = session
         .responses
         .iter()
@@ -192,7 +192,7 @@ pub fn body_of(session: &Session, id: u64) -> Json {
     serde_json::from_str(text_of(response)).unwrap()
 }
 
-pub fn tool<'a>(session: &'a Session, name: &str) -> &'a Json {
+pub(super) fn tool<'a>(session: &'a Session, name: &str) -> &'a Json {
     session
         .responses
         .iter()
@@ -206,18 +206,18 @@ pub fn tool<'a>(session: &'a Session, name: &str) -> &'a Json {
 }
 
 // The defaults path is derived from `XDG_STATE_HOME`, the only lever a test has.
-pub fn defaults_path(dir: &Path) -> PathBuf {
+fn defaults_path(dir: &Path) -> PathBuf {
     dir.join("state/comfyui-workflow-mcp/default_args.toml")
 }
 
-pub fn write_defaults(dir: &Path, text: &str) {
+pub(super) fn write_defaults(dir: &Path, text: &str) {
     let path = defaults_path(dir);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
 }
 
 // A copied name would go stale the day the fixture is renamed.
-pub fn first_builtin_workflow() -> String {
+pub(super) fn first_builtin_workflow() -> String {
     let mut names: Vec<String> = std::fs::read_dir(workflows_dir().join("local"))
         .unwrap()
         .filter_map(|entry| entry.ok())

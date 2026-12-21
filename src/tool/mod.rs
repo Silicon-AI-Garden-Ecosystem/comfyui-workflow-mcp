@@ -15,13 +15,12 @@ use rmcp::model::{CallToolResult, ContentBlock, ListToolsResult, PaginatedReques
 use rmcp::schemars::JsonSchema;
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt, tool_handler, transport::stdio};
-use serde::Deserialize;
 use serde_json::Value as Json;
 
-use crate::config::{self, Descriptions, Workflows};
+use crate::config::{self, Workflows};
 use crate::core::messages::{Messages, fill};
 
-pub async fn serve() -> ExitCode {
+pub(crate) async fn serve() -> ExitCode {
     let server = Server;
 
     // `stdio()` and not `stdio_pipes()`:
@@ -42,9 +41,8 @@ pub async fn serve() -> ExitCode {
     }
 }
 
-pub(crate) struct Server;
+struct Server;
 
-// Each tool file brings its own router; the server hands out the merged one.
 fn router() -> ToolRouter<Server> {
     let mut router = Server::search_router();
     router.merge(Server::run_router());
@@ -63,14 +61,15 @@ impl ServerHandler for Server {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        let descriptions = match config::load() {
-            Ok(config) => config.setting.descriptions,
-            Err(_) => builtin_descriptions(),
+        let loaded = config::load().ok();
+        let descriptions = match &loaded {
+            Some(loaded) => &loaded.setting.descriptions,
+            None => config::builtin_descriptions(),
         };
 
         // Sorted by name, like the macro-generated list:
         // repeated calls must hand the client the same order.
-        let mut tools = vec![search::tool(&descriptions), run::tool(&descriptions)];
+        let mut tools = vec![search::tool(descriptions), run::tool(descriptions)];
         tools.sort_by(|a, b| a.name.cmp(&b.name));
 
         Ok(ListToolsResult {
@@ -78,17 +77,6 @@ impl ServerHandler for Server {
             ..Default::default()
         })
     }
-}
-
-#[derive(Deserialize)]
-struct BuiltinConfig {
-    descriptions: Descriptions,
-}
-
-fn builtin_descriptions() -> Descriptions {
-    toml::from_str::<BuiltinConfig>(include_str!("../../sim/config.toml"))
-        .expect("sim/config.toml must parse")
-        .descriptions
 }
 
 fn args_schema<T: JsonSchema + std::any::Any>(

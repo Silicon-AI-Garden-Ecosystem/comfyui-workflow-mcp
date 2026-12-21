@@ -3,7 +3,7 @@
 //! A name is a file name, and a directory whose name is not a host in `env.toml` is reported, not ignored.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde_json::Value as Json;
 
@@ -15,18 +15,16 @@ use super::manifest::Manifest;
 /// A workflow is `<name>.json` plus `<name>.toml`:
 /// the JSON stays as ComfyUI exports it, the TOML is the parameter contract.
 #[derive(Debug, Clone)]
-pub struct Workflow {
-    pub host: String,
-    pub name: String,
-    pub description: String,
-    pub manifest: Manifest,
-    pub json: Json,
-    /// The path seen while scanning. A name is a lookup key only, never part of a path.
-    pub path: PathBuf,
+pub(crate) struct Workflow {
+    pub(crate) host: String,
+    pub(crate) name: String,
+    pub(crate) description: String,
+    pub(crate) manifest: Manifest,
+    pub(crate) json: Json,
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct Workflows {
+pub(crate) struct Workflows {
     hosts: Vec<Host>,
     workflows: Vec<Workflow>,
     by_key: BTreeMap<(String, String), usize>,
@@ -34,15 +32,15 @@ pub struct Workflows {
 }
 
 impl Workflows {
-    pub fn hosts(&self) -> &[Host] {
+    pub(crate) fn hosts(&self) -> &[Host] {
         &self.hosts
     }
 
-    pub fn host(&self, name: &str) -> Option<&Host> {
+    pub(crate) fn host(&self, name: &str) -> Option<&Host> {
         self.hosts.iter().find(|host| host.name == name)
     }
 
-    pub fn of_host(&self, host: &str) -> Vec<&Workflow> {
+    pub(crate) fn of_host(&self, host: &str) -> Vec<&Workflow> {
         self.workflows
             .iter()
             .filter(|workflow| workflow.host == host)
@@ -53,38 +51,30 @@ impl Workflows {
     /// the model repeats what it was shown,
     /// so a fuzzy match would quietly run a different workflow,
     /// or the same workflow on the wrong host.
-    pub fn get(&self, host: &str, name: &str) -> Option<&Workflow> {
+    pub(crate) fn get(&self, host: &str, name: &str) -> Option<&Workflow> {
         self.by_key
             .get(&(host.to_string(), name.to_string()))
             .map(|index| &self.workflows[*index])
     }
 
-    pub fn names_of(&self, host: &str) -> Vec<String> {
+    pub(crate) fn names_of(&self, host: &str) -> Vec<String> {
         self.of_host(host)
             .into_iter()
             .map(|workflow| workflow.name.clone())
             .collect()
     }
 
-    pub fn all(&self) -> &[Workflow] {
-        &self.workflows
-    }
-
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.workflows.len()
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.workflows.is_empty()
-    }
-
     /// The pairs that failed to load: one author's typo must not take the server down.
-    pub fn broken(&self) -> &[LoadError] {
+    pub(crate) fn broken(&self) -> &[LoadError] {
         &self.broken
     }
 }
 
-pub fn load(dir: &Path, hosts: &[Host]) -> Workflows {
+pub(super) fn load(dir: &Path, hosts: &[Host]) -> Workflows {
     let mut workflows = Workflows {
         hosts: hosts.to_vec(),
         ..Workflows::default()

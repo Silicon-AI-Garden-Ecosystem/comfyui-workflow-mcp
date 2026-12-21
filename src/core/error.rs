@@ -10,24 +10,24 @@ use crate::core::messages::{Messages, builtin, fill};
 
 /// A startup failure, anchored at a location the reader can open (`file:line`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LoadError {
-    pub at: String,
-    pub message: String,
+pub(crate) struct LoadError {
+    pub(crate) at: String,
+    pub(crate) message: String,
 }
 
 impl LoadError {
-    pub fn new(at: impl Into<String>, message: impl Into<String>) -> Self {
+    pub(crate) fn new(at: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
             at: at.into(),
             message: message.into(),
         }
     }
 
-    pub fn at_file(path: &Path) -> String {
+    pub(crate) fn at_file(path: &Path) -> String {
         path.display().to_string()
     }
 
-    pub fn at_line(path: &Path, line: usize) -> String {
+    pub(crate) fn at_line(path: &Path, line: usize) -> String {
         format!("{}:{}", path.display(), line)
     }
 }
@@ -42,7 +42,7 @@ impl std::error::Error for LoadError {}
 
 /// Parameter validation failure: exactly the errors the model is able to fix.
 #[derive(Debug, Clone, PartialEq)]
-pub enum ParamError {
+pub(crate) enum ParamError {
     Missing {
         items: Vec<(String, Option<String>)>,
     },
@@ -74,7 +74,7 @@ impl ParamError {
     /// The wording lives in `[messages]`,
     /// this only decides which template and which arguments.
     /// Lists share one separator, so a translation stays consistent.
-    pub fn render(&self, messages: &Messages) -> String {
+    pub(crate) fn render(&self, messages: &Messages) -> String {
         let params = &messages.params;
         let separator = messages.list_separator.as_str();
         match self {
@@ -154,7 +154,7 @@ impl fmt::Display for ParamError {
 impl std::error::Error for ParamError {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Stage {
+pub(crate) enum Stage {
     Submit,
     Execution,
     Download,
@@ -163,7 +163,7 @@ pub enum Stage {
 }
 
 impl Stage {
-    pub fn label(self, messages: &Messages) -> &str {
+    fn label(self, messages: &Messages) -> &str {
         let comfy = &messages.comfy;
         match self {
             Self::Submit => &comfy.stage_submit,
@@ -176,7 +176,7 @@ impl Stage {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum ComfyError {
+pub(crate) enum ComfyError {
     /// Network level, and the only error that names the address; the others are ComfyUI's own.
     Transport { url: String, detail: String },
     /// The deadline passed; ComfyUI usually finished anyway, its output directory holds the results.
@@ -194,7 +194,7 @@ pub enum ComfyError {
 }
 
 impl ComfyError {
-    pub fn render(&self, messages: &Messages) -> String {
+    pub(crate) fn render(&self, messages: &Messages) -> String {
         let comfy = &messages.comfy;
         match self {
             Self::Transport { url, detail } => {
@@ -242,7 +242,7 @@ impl std::error::Error for ComfyError {}
 /// A model-supplied path that cannot become an uploaded file:
 /// every variant names the file the caller can fix, and nothing here talks about HTTP.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FileError {
+pub(crate) enum FileError {
     NotAbsolute { raw: String },
     NoExtension { path: String },
     NotFound { path: String },
@@ -251,7 +251,7 @@ pub enum FileError {
 }
 
 impl FileError {
-    pub fn render(&self, messages: &Messages) -> String {
+    pub(crate) fn render(&self, messages: &Messages) -> String {
         let files = &messages.files;
         match self {
             Self::NotAbsolute { raw } => fill(&files.not_absolute, &[("raw", raw)]),
@@ -272,14 +272,11 @@ impl fmt::Display for FileError {
 impl std::error::Error for FileError {}
 
 /// Cut to 500 bytes: a proxy's HTML page must not become the model's context.
-pub fn preview_body(body: &str) -> String {
+pub(crate) fn preview_body(body: &str) -> String {
     const LIMIT: usize = 500;
     if body.len() <= LIMIT {
         return body.to_string();
     }
-    let mut end = LIMIT;
-    while !body.is_char_boundary(end) {
-        end -= 1;
-    }
+    let end = body.floor_char_boundary(LIMIT);
     format!("{}…", &body[..end])
 }

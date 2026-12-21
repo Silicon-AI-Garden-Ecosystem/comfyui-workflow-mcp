@@ -9,18 +9,14 @@ use serde::Deserialize;
 
 #[derive(Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct DefaultArgs {
-    #[serde(default)]
-    pub host_name: Option<String>,
-    #[serde(default)]
-    pub workflow_name: Option<String>,
-    #[serde(default)]
-    pub output_path: Option<String>,
-    #[serde(default)]
-    pub timeout_seconds: Option<u64>,
+pub(crate) struct DefaultArgs {
+    pub(crate) host_name: Option<String>,
+    pub(crate) workflow_name: Option<String>,
+    pub(crate) output_path: Option<String>,
+    pub(crate) timeout_seconds: Option<u64>,
 }
 
-pub fn load(path: &Path) -> Result<DefaultArgs, String> {
+pub(super) fn load(path: &Path) -> Result<DefaultArgs, String> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(DefaultArgs::default()),

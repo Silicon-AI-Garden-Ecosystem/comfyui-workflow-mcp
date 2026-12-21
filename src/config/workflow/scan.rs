@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -20,28 +20,8 @@ pub(super) fn scan_root(
     broken: &mut Vec<LoadError>,
 ) -> Result<(), LoadError> {
     let at = LoadError::at_file(dir);
-    let metadata = match fs::metadata(dir) {
-        Ok(metadata) => metadata,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(err) => {
-            return Err(LoadError::new(
-                &at,
-                format!("failed to read the workflows directory: {err}"),
-            ));
-        }
-    };
-    if !metadata.is_dir() {
-        return Err(LoadError::new(&at, "workflows root is not a directory"));
-    }
-
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(err) => {
-            return Err(LoadError::new(
-                &at,
-                format!("failed to read the workflows directory: {err}"),
-            ));
-        }
+    let Some(entries) = read_dir_or_missing(dir, "workflows root is not a directory")? else {
+        return Ok(());
     };
 
     let known: std::collections::BTreeSet<&str> =
@@ -89,46 +69,45 @@ pub(super) fn scan_root(
     Ok(())
 }
 
+fn read_dir_or_missing(
+    dir: &Path,
+    not_a_directory: &str,
+) -> Result<Option<fs::ReadDir>, LoadError> {
+    let at = LoadError::at_file(dir);
+    let metadata = match fs::metadata(dir) {
+        Ok(metadata) => metadata,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => {
+            return Err(LoadError::new(
+                &at,
+                format!("failed to read the workflows directory: {err}"),
+            ));
+        }
+    };
+    if !metadata.is_dir() {
+        return Err(LoadError::new(&at, not_a_directory));
+    }
+    fs::read_dir(dir).map(Some).map_err(|err| {
+        LoadError::new(
+            &at,
+            format!("failed to read the workflows directory: {err}"),
+        )
+    })
+}
+
 // A missing directory is an empty set, not a failure:
 // a host may not have any workflow yet.
 // An unreadable path is a broken entry, and so is a half pair.
 pub(super) fn pairs(dir: &Path) -> (Vec<PathBuf>, Vec<LoadError>) {
     let at = LoadError::at_file(dir);
-    let metadata = match fs::metadata(dir) {
-        Ok(metadata) => metadata,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return (Vec::new(), Vec::new()),
-        Err(err) => {
-            return (
-                Vec::new(),
-                vec![LoadError::new(
-                    &at,
-                    format!("failed to read the workflows directory: {err}"),
-                )],
-            );
-        }
-    };
-    if !metadata.is_dir() {
-        return (
-            Vec::new(),
-            vec![LoadError::new(&at, "host directory is not a directory")],
-        );
-    }
-
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(err) => {
-            return (
-                Vec::new(),
-                vec![LoadError::new(
-                    &at,
-                    format!("failed to read the workflows directory: {err}"),
-                )],
-            );
-        }
+    let entries = match read_dir_or_missing(dir, "host directory is not a directory") {
+        Ok(Some(entries)) => entries,
+        Ok(None) => return (Vec::new(), Vec::new()),
+        Err(err) => return (Vec::new(), vec![err]),
     };
 
     let mut jsons = Vec::new();
-    let mut stems_with_json = BTreeMap::new();
+    let mut stems_with_json = BTreeSet::new();
     let mut tomls: Vec<PathBuf> = Vec::new();
     let mut errors = Vec::new();
 
@@ -158,7 +137,7 @@ pub(super) fn pairs(dir: &Path) -> (Vec<PathBuf>, Vec<LoadError>) {
         match path.extension().and_then(|ext| ext.to_str()) {
             Some("json") => {
                 if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                    stems_with_json.insert(stem.to_string(), ());
+                    stems_with_json.insert(stem.to_string());
                 }
                 jsons.push(path);
             }
@@ -188,7 +167,7 @@ pub(super) fn pairs(dir: &Path) -> (Vec<PathBuf>, Vec<LoadError>) {
         let Some(stem) = toml.file_stem().and_then(|s| s.to_str()) else {
             continue;
         };
-        if !stems_with_json.contains_key(stem) {
+        if !stems_with_json.contains(stem) {
             errors.push(LoadError::new(
                 LoadError::at_file(toml),
                 format!(
@@ -291,7 +270,6 @@ pub(super) fn load_pair(json_path: &Path, host: &str) -> Result<Workflow, Vec<Lo
         description: manifest.description.clone(),
         manifest,
         json,
-        path: json_path.to_path_buf(),
     })
 }
 

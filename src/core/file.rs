@@ -16,7 +16,7 @@ const NAME_BYTES: usize = 16;
 /// Resolves the caller's path and hashes the file:
 /// the name is what the workflow JSON has to hold,
 /// the path is what still has to be uploaded.
-pub fn locate(raw: &str) -> Result<(PathBuf, String), FileError> {
+pub(crate) fn locate(raw: &str) -> Result<(PathBuf, String), FileError> {
     locate_in(raw, &home::dir())
 }
 
@@ -25,7 +25,7 @@ fn identify(raw: &str) -> Result<String, FileError> {
     locate(raw).map(|(_, name)| name)
 }
 
-pub(crate) fn locate_in(raw: &str, home: &Path) -> Result<(PathBuf, String), FileError> {
+fn locate_in(raw: &str, home: &Path) -> Result<(PathBuf, String), FileError> {
     let path = expand(raw, home)?;
     let metadata = std::fs::metadata(&path).map_err(|err| match err.kind() {
         std::io::ErrorKind::NotFound => FileError::NotFound {
@@ -47,19 +47,12 @@ pub(crate) fn locate_in(raw: &str, home: &Path) -> Result<(PathBuf, String), Fil
 }
 
 #[cfg(test)]
-pub(crate) fn identify_in(raw: &str, home: &Path) -> Result<String, FileError> {
+fn identify_in(raw: &str, home: &Path) -> Result<String, FileError> {
     locate_in(raw, home).map(|(_, name)| name)
 }
 
 fn expand(raw: &str, home: &Path) -> Result<PathBuf, FileError> {
-    let path = if raw == "~" {
-        home.to_path_buf()
-    } else if let Some(rest) = raw.strip_prefix("~/") {
-        home.join(rest)
-    } else {
-        PathBuf::from(raw)
-    };
-
+    let path = crate::core::home::expand_tilde(raw, home);
     if !path.is_absolute() {
         return Err(FileError::NotAbsolute {
             raw: raw.to_string(),

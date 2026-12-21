@@ -20,10 +20,7 @@ pub async fn run() -> ExitCode {
         }
     };
     let setting = &config.setting;
-    logging::init(
-        &setting.paths.logs_dir,
-        logging::parse_level(setting.log_level.as_str()),
-    );
+    logging::init(&setting.paths.logs_dir, setting.log_level.into());
 
     // The configuration path is fixed, so the log names it once instead of tagging every value.
     info!("config           $XDG_CONFIG_HOME/comfyui-workflow-mcp/config.toml");

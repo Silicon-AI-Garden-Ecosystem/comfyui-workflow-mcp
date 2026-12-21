@@ -12,7 +12,9 @@ use tracing::Level;
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::Layer;
 
-pub fn init(logs_dir: &Path, level: LevelFilter) {
+use crate::config::LogLevel;
+
+pub(crate) fn init(logs_dir: &Path, level: LevelFilter) {
     let file = log_file(logs_dir).map(|file| Arc::new(Mutex::new(file)));
     let make = move || Tee { file: file.clone() };
 
@@ -52,13 +54,15 @@ fn log_file(dir: &Path) -> Option<File> {
 }
 
 /// The level comes from the config file, never the environment: a log switch is configuration.
-pub fn parse_level(raw: &str) -> LevelFilter {
-    match raw {
-        "trace" => Level::TRACE.into(),
-        "debug" => Level::DEBUG.into(),
-        "warn" => Level::WARN.into(),
-        "error" => Level::ERROR.into(),
-        _ => Level::INFO.into(),
+impl From<LogLevel> for LevelFilter {
+    fn from(level: LogLevel) -> Self {
+        match level {
+            LogLevel::Trace => Level::TRACE.into(),
+            LogLevel::Debug => Level::DEBUG.into(),
+            LogLevel::Info => Level::INFO.into(),
+            LogLevel::Warn => Level::WARN.into(),
+            LogLevel::Error => Level::ERROR.into(),
+        }
     }
 }
 

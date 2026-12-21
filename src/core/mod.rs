@@ -1,13 +1,9 @@
-//! The domain the tools are built on:
-//! the ComfyUI wire protocol, one run, the artifacts on disk,
-//! parameter overrides, the error wording and the log sink.
-
-pub mod comfy;
-pub mod error;
-pub mod execution;
-pub mod file;
-pub mod home;
-pub mod logging;
-pub mod messages;
-pub mod output;
-pub mod overrides;
+pub(crate) mod comfy;
+pub(crate) mod error;
+pub(crate) mod execution;
+pub(crate) mod file;
+pub(crate) mod home;
+pub(crate) mod logging;
+pub(crate) mod messages;
+pub(crate) mod output;
+pub(crate) mod overrides;

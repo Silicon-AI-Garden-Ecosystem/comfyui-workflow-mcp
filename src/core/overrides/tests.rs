@@ -54,8 +54,8 @@ fn writes_deep_paths_and_subgraph_ids() {
     let params = json!({"prompt": "a cat", "steps": 30});
     let mut rng = counter();
     let out = resolve(&m, &json(), Some(params.as_object().unwrap()), &mut rng).unwrap();
-    assert_eq!(out["6"]["inputs"]["text"], json!("a cat"));
-    assert_eq!(out["18:7"]["inputs"]["steps"], json!(30));
+    assert_eq!(out.json["6"]["inputs"]["text"], json!("a cat"));
+    assert_eq!(out.json["18:7"]["inputs"]["steps"], json!(30));
 }
 
 #[test]
@@ -108,7 +108,7 @@ fn default_is_written_when_omitted() {
     let template = json();
     let mut rng = counter();
     let out = resolve(&m, &template, None, &mut rng).unwrap();
-    assert_eq!(out["3"]["inputs"]["steps"], json!(28));
+    assert_eq!(out.json["3"]["inputs"]["steps"], json!(28));
     assert_eq!(
         template["3"]["inputs"]["steps"],
         json!(20),
@@ -122,8 +122,8 @@ fn float_accepts_integer_and_writes_float() {
     let params = json!({"cfg": 8});
     let mut rng = counter();
     let out = resolve(&m, &json(), Some(params.as_object().unwrap()), &mut rng).unwrap();
-    assert_eq!(out["3"]["inputs"]["cfg"], json!(8.0));
-    assert!(out["3"]["inputs"]["cfg"].is_f64());
+    assert_eq!(out.json["3"]["inputs"]["cfg"], json!(8.0));
+    assert!(out.json["3"]["inputs"]["cfg"].is_f64());
 }
 
 #[test]
@@ -169,7 +169,7 @@ fn explicit_zero_beats_random() {
     let params = json!({"seed": 0});
     let mut rng = counter();
     let out = resolve(&m, &json(), Some(params.as_object().unwrap()), &mut rng).unwrap();
-    assert_eq!(out["3"]["inputs"]["seed"], json!(0));
+    assert_eq!(out.json["3"]["inputs"]["seed"], json!(0));
 }
 
 #[test]
@@ -180,10 +180,10 @@ fn random_integer_stays_in_range_and_differs_across_calls() {
     let m = manifest(&[("seed", p)]);
     let mut rng = counter();
 
-    let first = resolve(&m, &json(), None, &mut rng).unwrap()["3"]["inputs"]["seed"]
+    let first = resolve(&m, &json(), None, &mut rng).unwrap().json["3"]["inputs"]["seed"]
         .as_i64()
         .expect("integer");
-    let second = resolve(&m, &json(), None, &mut rng).unwrap()["3"]["inputs"]["seed"]
+    let second = resolve(&m, &json(), None, &mut rng).unwrap().json["3"]["inputs"]["seed"]
         .as_i64()
         .expect("integer");
     assert!((10..=20).contains(&first), "{first}");
@@ -199,7 +199,7 @@ fn random_float_uses_range() {
     let m = manifest(&[("cfg", p)]);
     let mut rng = counter();
     for _ in 0..5 {
-        let value = resolve(&m, &json(), None, &mut rng).unwrap()["3"]["inputs"]["cfg"]
+        let value = resolve(&m, &json(), None, &mut rng).unwrap().json["3"]["inputs"]["cfg"]
             .as_f64()
             .expect("float");
         assert!((1.0..=30.0).contains(&value), "{value}");

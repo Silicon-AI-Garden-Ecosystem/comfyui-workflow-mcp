@@ -1,34 +1,31 @@
-//! The configuration is the settings file,
-//! the address file and the workflow set:
-//! the first two are files the user owns,
-//! the third is a directory that may still be empty.
-//! A broken workflow never fails the configuration,
+//! A broken workflow never fails the configuration:
 //! it stays out of the set and the reason is logged.
 
+mod builtin;
 mod default_args;
 mod env;
 pub(crate) mod manifest;
 mod setting;
 mod workflow;
 
-pub use default_args::DefaultArgs;
-pub use env::{Env, Host};
-pub use manifest::{Manifest, Param, ParamType};
-pub use setting::{Descriptions, LogLevel, Setting};
-pub use workflow::{Workflow, Workflows};
+pub(crate) use builtin::{descriptions as builtin_descriptions, messages as builtin_messages};
+pub(crate) use default_args::DefaultArgs;
+pub(crate) use env::Host;
+pub(crate) use manifest::{Param, ParamType};
+pub(crate) use setting::{Descriptions, LogLevel, Setting};
+pub(crate) use workflow::{Workflow, Workflows};
 
 #[derive(Debug)]
-pub struct Config {
-    pub setting: Setting,
-    pub env: Env,
-    pub workflows: Workflows,
+pub(crate) struct Config {
+    pub(crate) setting: Setting,
+    pub(crate) workflows: Workflows,
     /// `Err` instead of a failed load:
     /// a call that passes every argument never reads the file,
     /// so only the calls that rely on it should report the problem.
-    pub default_args: Result<DefaultArgs, String>,
+    pub(crate) default_args: Result<DefaultArgs, String>,
 }
 
-pub fn load() -> Result<Config, String> {
+pub(crate) fn load() -> Result<Config, String> {
     combine(setting::load()?)
 }
 
@@ -38,7 +35,6 @@ fn combine(setting: Setting) -> Result<Config, String> {
     let default_args = default_args::load(&setting.paths.default_args_file);
     Ok(Config {
         setting,
-        env,
         workflows,
         default_args,
     })
@@ -117,7 +113,10 @@ mod tests {
 
         let loaded = load_from(&config_file, dir.path()).unwrap();
 
-        assert_eq!(loaded.env.hosts[0].base_url, "http://from-the-config:1234");
+        assert_eq!(
+            loaded.workflows.hosts()[0].base_url,
+            "http://from-the-config:1234"
+        );
     }
 
     #[test]

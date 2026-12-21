@@ -6,13 +6,12 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use toml::Value;
 
+use super::builtin::CONFIG_TOML;
 use crate::core::messages::Messages;
-
-const BUILTIN_TOML: &str = include_str!("../../sim/config.toml");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum LogLevel {
+pub(crate) enum LogLevel {
     Trace,
     Debug,
     Info,
@@ -21,7 +20,7 @@ pub enum LogLevel {
 }
 
 impl LogLevel {
-    pub fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Trace => "trace",
             Self::Debug => "debug",
@@ -34,58 +33,58 @@ impl LogLevel {
 
 #[derive(Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Paths {
-    pub env_file: PathBuf,
-    pub logs_dir: PathBuf,
-    pub output_dir: PathBuf,
-    pub workflows_dir: PathBuf,
-    pub default_args_file: PathBuf,
+pub(crate) struct Paths {
+    pub(crate) env_file: PathBuf,
+    pub(crate) logs_dir: PathBuf,
+    pub(crate) output_dir: PathBuf,
+    pub(crate) workflows_dir: PathBuf,
+    pub(crate) default_args_file: PathBuf,
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Timings {
-    pub timeout_seconds: u64,
-    pub poll_interval_ms: u64,
+pub(crate) struct Timings {
+    pub(crate) timeout_seconds: u64,
+    pub(crate) poll_interval_ms: u64,
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Descriptions {
-    pub search_tool: String,
-    pub run_tool: String,
-    pub host_name_arg: String,
-    pub workflow_name_arg: String,
-    pub output_path_arg: String,
-    pub timeout_seconds_arg: String,
-    pub default_args_note: String,
-    pub hint_hosts: String,
-    pub hint_workflows: String,
+pub(crate) struct Descriptions {
+    pub(crate) search_tool: String,
+    pub(crate) run_tool: String,
+    pub(crate) host_name_arg: String,
+    pub(crate) workflow_name_arg: String,
+    pub(crate) output_path_arg: String,
+    pub(crate) timeout_seconds_arg: String,
+    pub(crate) default_args_note: String,
+    pub(crate) hint_hosts: String,
+    pub(crate) hint_workflows: String,
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Setting {
-    pub log_level: LogLevel,
-    pub paths: Paths,
-    pub timings: Timings,
-    pub descriptions: Descriptions,
-    pub messages: Messages,
+pub(crate) struct Setting {
+    pub(crate) log_level: LogLevel,
+    pub(crate) paths: Paths,
+    pub(crate) timings: Timings,
+    pub(crate) descriptions: Descriptions,
+    pub(crate) messages: Messages,
 }
 
-pub fn load() -> Result<Setting, String> {
+pub(super) fn load() -> Result<Setting, String> {
     let home = home_dir()?;
     let config_file = user_config_path(&home);
     load_with(&config_file, &home, &|name| env::var(name).ok())
 }
 
-pub(crate) fn load_with(
+pub(super) fn load_with(
     config_file: &Path,
     home: &Path,
     vars: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Setting, String> {
     let builtin = expand_paths(
-        parse_toml(BUILTIN_TOML, "sim/config.toml")?,
+        parse_toml(CONFIG_TOML, "sim/config.toml")?,
         home,
         home,
         vars,
@@ -230,7 +229,7 @@ mod tests {
     }
 
     fn builtin_raw() -> Value {
-        toml::from_str(BUILTIN_TOML).unwrap()
+        toml::from_str(CONFIG_TOML).unwrap()
     }
 
     fn builtin_setting(home: &Path) -> Setting {

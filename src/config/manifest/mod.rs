@@ -14,16 +14,16 @@ mod validate;
 /// The reserved `default` value:
 /// the server draws this run's value from `range` / `enum`,
 /// so the drawn value is always one the workflow accepts.
-pub const RANDOM: &str = "random";
+const RANDOM: &str = "random";
 
 /// Integer bounds are capped here:
 /// MCP clients parse JSON numbers as doubles,
 /// so a larger value comes back changed,
 /// a silently altered seed is worse than a rejected one.
-pub const MAX_SAFE_INT: i64 = 9_007_199_254_740_991;
+const MAX_SAFE_INT: i64 = 9_007_199_254_740_991;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ParamType {
+pub(crate) enum ParamType {
     String,
     Integer,
     Float,
@@ -34,7 +34,7 @@ pub enum ParamType {
 }
 
 impl ParamType {
-    pub fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::String => "string",
             Self::Integer => "integer",
@@ -44,7 +44,7 @@ impl ParamType {
         }
     }
 
-    pub fn parse(raw: &str) -> Option<Self> {
+    fn parse(raw: &str) -> Option<Self> {
         match raw {
             "string" => Some(Self::String),
             "integer" => Some(Self::Integer),
@@ -57,7 +57,7 @@ impl ParamType {
 
     /// A float accepts an integer: `8` and `8.0` are the same JSON number, so the declared
     /// type is the only thing that says which spelling is expected. Nothing else is converted.
-    pub fn accepts(self, value: &Json) -> bool {
+    pub(crate) fn accepts(self, value: &Json) -> bool {
         match self {
             Self::String => value.is_string(),
             Self::Integer => is_integer(value),
@@ -69,7 +69,7 @@ impl ParamType {
     }
 }
 
-pub fn json_kind(value: &Json) -> &'static str {
+pub(crate) fn json_kind(value: &Json) -> &'static str {
     match value {
         Json::Null => "null",
         Json::Bool(_) => "boolean",
@@ -81,7 +81,7 @@ pub fn json_kind(value: &Json) -> &'static str {
     }
 }
 
-pub fn is_integer(value: &Json) -> bool {
+pub(crate) fn is_integer(value: &Json) -> bool {
     match value {
         Json::Number(n) => n.is_u64() || n.is_i64(),
         _ => false,
@@ -89,56 +89,54 @@ pub fn is_integer(value: &Json) -> bool {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Param {
+pub(crate) struct Param {
     /// JSON pointer segments, e.g. `["6", "inputs", "text"]`: addressing is exact on purpose,
     /// because default titles repeat and a semantic match can write the positive prompt into
     /// the negative one.
-    pub target: Vec<String>,
-    pub ty: ParamType,
-    pub default: Option<Json>,
-    pub random: bool,
+    pub(crate) target: Vec<String>,
+    pub(crate) ty: ParamType,
+    pub(crate) default: Option<Json>,
+    pub(crate) random: bool,
     /// A closed interval. The range is part of the contract, so an explicit value is checked
     /// against it just like a drawn one.
-    pub range: Option<(f64, f64)>,
-    pub values: Option<Vec<String>>,
-    pub description: Option<String>,
+    pub(crate) range: Option<(f64, f64)>,
+    pub(crate) values: Option<Vec<String>>,
+    pub(crate) description: Option<String>,
     /// Edits that run when the caller leaves this parameter out. Declared by the template
     /// author, never chosen by the model: an optional input has to disappear from the graph
     /// as a whole (the link to it included), which no argument value can express.
-    pub hooks: Vec<Hook>,
+    pub(crate) hooks: Vec<Hook>,
 }
 
-/// The trigger of a hook. Only "default" exists: the parameter was not passed, so the
-/// workflow runs on the value the template was exported with.
+/// Only "default" exists: the parameter was not passed, so the workflow runs on the
+/// value the template was exported with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HookWhen {
+pub(crate) enum HookWhen {
     Default,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Hook {
-    pub when: HookWhen,
+pub(crate) struct Hook {
+    pub(crate) when: HookWhen,
     /// Paths whose key is deleted, which is how a link is disconnected in the API JSON.
-    pub remove: Vec<Vec<String>>,
-    pub set: Vec<HookSet>,
+    pub(crate) remove: Vec<Vec<String>>,
+    pub(crate) set: Vec<HookSet>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct HookSet {
-    pub target: Vec<String>,
-    pub value: Json,
+pub(crate) struct HookSet {
+    pub(crate) target: Vec<String>,
+    pub(crate) value: Json,
 }
 
 impl Param {
     /// Absent `default` means required; `default = "random"` counts as optional. A hook is
     /// not a third behaviour: it runs only on the default branch, so it still needs a default.
-    pub fn required(&self) -> bool {
+    pub(crate) fn required(&self) -> bool {
         self.default.is_none() && !self.random
     }
-}
 
-impl Param {
-    pub fn pointer(&self) -> String {
+    pub(crate) fn pointer(&self) -> String {
         pointer(&self.target)
     }
 }
@@ -153,9 +151,9 @@ pub(crate) fn pointer(path: &[String]) -> String {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Manifest {
-    pub description: String,
-    pub params: BTreeMap<String, Param>,
+pub(crate) struct Manifest {
+    pub(crate) description: String,
+    pub(crate) params: BTreeMap<String, Param>,
 }
 
 // A target must be a writable leaf:
@@ -166,7 +164,7 @@ pub(crate) fn is_leaf_scalar(value: &Json) -> bool {
 }
 
 #[cfg(test)]
-pub(crate) mod test_support {
+mod test_support {
     use std::path::Path;
 
     use serde_json::{Value as Json, json};
@@ -174,25 +172,25 @@ pub(crate) mod test_support {
     use super::Manifest;
     use crate::core::error::LoadError;
 
-    pub(crate) const PATH: &str = "workflow.toml";
+    pub(super) const PATH: &str = "workflow.toml";
 
-    pub(crate) fn path() -> &'static Path {
+    pub(super) fn path() -> &'static Path {
         Path::new(PATH)
     }
 
-    pub(crate) fn parse(text: &str) -> Result<Manifest, LoadError> {
+    pub(super) fn parse(text: &str) -> Result<Manifest, LoadError> {
         Manifest::parse(text, path())
     }
 
-    pub(crate) fn parse_err(text: &str) -> LoadError {
+    pub(super) fn parse_err(text: &str) -> LoadError {
         parse(text).expect_err("must be rejected")
     }
 
-    pub(crate) fn param_toml(body: &str) -> String {
+    pub(super) fn param_toml(body: &str) -> String {
         format!("description = \"d\"\n\n[params.p]\n{body}")
     }
 
-    pub(crate) fn validate_json() -> Json {
+    pub(super) fn validate_json() -> Json {
         json!({
             "3": {"inputs": {"seed": 1, "steps": 20, "cfg": 8.0}},
             "4": {"inputs": {"model": ["1", 0]}},

@@ -4,7 +4,11 @@
 //! stdout carries the protocol alone,
 //! logs go to stderr and to the log file.
 
-pub mod config;
-pub mod core;
-pub mod startup;
-pub mod tool;
+#![warn(unreachable_pub)]
+
+mod config;
+mod core;
+mod startup;
+mod tool;
+
+pub use startup::run;

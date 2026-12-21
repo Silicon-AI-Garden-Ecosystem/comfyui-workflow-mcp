@@ -19,7 +19,7 @@ use super::{Server, args_schema, fail, text, unknown_host, unknown_workflow};
 // `list_tools` overwrites the schema descriptions from `[descriptions]`,
 // so the wording has a single source.
 #[derive(Debug, Deserialize, JsonSchema)]
-pub(super) struct SearchArgs {
+struct SearchArgs {
     #[serde(default)]
     host_name: Option<String>,
     #[serde(default)]
@@ -150,14 +150,14 @@ fn param_json(param: &Param) -> Json {
     // The three "what if omitted" variants are mutually exclusive.
     if param.required() {
         object.insert("required".to_string(), Json::Bool(true));
-    } else if !param.hooks.is_empty() {
+    } else if param.hooks.is_empty()
+        && let Some(default) = &param.default
+    {
+        object.insert("default".to_string(), default.clone());
+    } else {
         // The default is the marker that the hook fires on,
         // not a value the model should copy:
         // dropping the input is the template's business, not an argument.
-        object.insert("optional".to_string(), Json::Bool(true));
-    } else if let Some(default) = &param.default {
-        object.insert("default".to_string(), default.clone());
-    } else {
         object.insert("optional".to_string(), Json::Bool(true));
     }
 

@@ -47,12 +47,15 @@ fn target_must_be_non_empty_segments_of_strings() {
 }
 
 #[test]
-fn type_must_be_one_of_four() {
+fn type_must_be_one_of_five() {
     let err = parse_err(&param_toml(
         "target = [\"3\", \"inputs\", \"steps\"]\ntype = \"int\"\n",
     ));
     assert!(err.message.contains("is invalid"), "{}", err.message);
-    assert!(err.message.contains("string / integer / float / boolean"));
+    assert!(
+        err.message
+            .contains("string / integer / float / boolean / file")
+    );
     assert_eq!(err.at, "workflow.toml:5");
 }
 

@@ -13,32 +13,21 @@ use crate::core::error::ParamError;
 /// A file parameter whose value is still a local path:
 /// the name on ComfyUI's side only exists after the file is hashed and uploaded.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FileSlot {
-    pub pointer: String,
-    pub path: String,
+pub(crate) struct FileSlot {
+    pub(crate) pointer: String,
+    pub(crate) path: String,
 }
 
-/// The workflow JSON plus the file work that is still owed to it.
-/// Deref keeps callers treating the result as the workflow itself:
-/// the slots are metadata, not the payload.
 #[derive(Debug, Clone)]
-pub struct Resolved {
-    pub json: Json,
-    pub files: Vec<FileSlot>,
-}
-
-impl std::ops::Deref for Resolved {
-    type Target = Json;
-
-    fn deref(&self) -> &Self::Target {
-        &self.json
-    }
+pub(crate) struct Resolved {
+    pub(crate) json: Json,
+    pub(crate) files: Vec<FileSlot>,
 }
 
 /// Writes the names the server returned into the JSON.
 /// A pointer that no longer resolves means the file changed after it was loaded:
 /// rejecting the run is better than submitting a prompt that still holds a local path.
-pub fn apply_files(json: &mut Json, named: &[(String, String)]) -> Result<(), String> {
+pub(crate) fn apply_files(json: &mut Json, named: &[(String, String)]) -> Result<(), String> {
     for (pointer, name) in named {
         match json.pointer_mut(pointer) {
             Some(slot) => *slot = Json::String(name.clone()),
@@ -52,7 +41,7 @@ pub fn apply_files(json: &mut Json, named: &[(String, String)]) -> Result<(), St
 /// a `default` makes a parameter optional, no `default` makes it required.
 /// A third one (keep whatever the JSON holds),
 /// would make the result depend on whether the caller happened to pass a value.
-pub fn resolve(
+pub(crate) fn resolve(
     manifest: &Manifest,
     json: &Json,
     params: Option<&Map<String, Json>>,
@@ -60,7 +49,16 @@ pub fn resolve(
 ) -> Result<Resolved, ParamError> {
     let empty = Map::new();
     let params = params.unwrap_or(&empty);
+    validate_request(manifest, params)?;
 
+    let mut out = json.clone();
+    let mut files = Vec::new();
+    apply_values(manifest, &mut out, &mut files, params, rng)?;
+    apply_hooks(manifest, &mut out, params)?;
+    Ok(Resolved { json: out, files })
+}
+
+fn validate_request(manifest: &Manifest, params: &Map<String, Json>) -> Result<(), ParamError> {
     let mut unknown: Vec<String> = params
         .keys()
         .filter(|key| !manifest.params.contains_key(*key))
@@ -83,9 +81,16 @@ pub fn resolve(
     if !missing.is_empty() {
         return Err(ParamError::Missing { items: missing });
     }
+    Ok(())
+}
 
-    let mut out = json.clone();
-    let mut files = Vec::new();
+fn apply_values(
+    manifest: &Manifest,
+    out: &mut Json,
+    files: &mut Vec<FileSlot>,
+    params: &Map<String, Json>,
+    rng: &mut dyn FnMut() -> u64,
+) -> Result<(), ParamError> {
     for (name, param) in &manifest.params {
         match params.get(name) {
             Some(value) => {
@@ -107,13 +112,13 @@ pub fn resolve(
                 let value = coerce(param.ty, value);
                 check_range(name, param, &value)?;
                 check_enum(name, param, &value)?;
-                write(&mut out, name, param, value)?;
+                write(out, name, param, value)?;
             }
             None if param.random => {
                 // The draw stays inside the declared range or enum:
                 // it must be a value the workflow accepts.
                 let value = sample(name, param, rng)?;
-                write(&mut out, name, param, value)?;
+                write(out, name, param, value)?;
             }
             None => {
                 // The default is applied like any other value,
@@ -129,13 +134,20 @@ pub fn resolve(
                             });
                         }
                     } else {
-                        write(&mut out, name, param, default.clone())?;
+                        write(out, name, param, default.clone())?;
                     }
                 }
             }
         }
     }
+    Ok(())
+}
 
+fn apply_hooks(
+    manifest: &Manifest,
+    out: &mut Json,
+    params: &Map<String, Json>,
+) -> Result<(), ParamError> {
     for (name, param) in &manifest.params {
         if params.contains_key(name) {
             continue;
@@ -145,7 +157,7 @@ pub fn resolve(
                 HookWhen::Default => {}
             }
             for path in &hook.remove {
-                if !remove_at(&mut out, path) {
+                if !remove_at(out, path) {
                     return Err(ParamError::BadTarget {
                         param: name.clone(),
                         pointer: pointer(path),
@@ -165,8 +177,7 @@ pub fn resolve(
             }
         }
     }
-
-    Ok(Resolved { json: out, files })
+    Ok(())
 }
 
 // Deleting the key is how a link is disconnected in the API JSON.
@@ -319,7 +330,7 @@ fn sample(name: &str, param: &Param, rng: &mut dyn FnMut() -> u64) -> Result<Jso
 /// The bytes come from `/dev/urandom`,
 /// if it cannot be opened the clock is used instead,
 /// because degraded randomness beats failing the whole run.
-pub fn os_rng() -> impl FnMut() -> u64 {
+pub(crate) fn os_rng() -> impl FnMut() -> u64 {
     use std::io::Read;
 
     move || {

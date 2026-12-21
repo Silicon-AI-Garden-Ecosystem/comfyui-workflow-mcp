@@ -8,31 +8,31 @@ use serde_json::Value as Json;
 use crate::core::error::{ComfyError, Stage, preview_body};
 
 #[derive(Clone)]
-pub struct Client {
+pub(crate) struct Client {
     http: reqwest::Client,
     base: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct SubmitOk {
-    pub prompt_id: String,
+pub(crate) struct SubmitOk {
+    pub(crate) prompt_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct HistoryEntry {
-    pub outputs: Json,
-    pub status: Status,
+pub(crate) struct HistoryEntry {
+    pub(crate) outputs: Json,
+    pub(crate) status: Status,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Status {
-    pub status_str: String,
-    pub completed: bool,
-    pub messages: Vec<Json>,
+pub(crate) struct Status {
+    pub(crate) status_str: String,
+    pub(crate) completed: bool,
+    pub(crate) messages: Vec<Json>,
 }
 
 impl Status {
-    pub fn execution_error(&self) -> Option<String> {
+    pub(crate) fn execution_error(&self) -> Option<String> {
         self.messages.iter().find_map(|msg| {
             let pair = msg.as_array()?;
             if pair.first()?.as_str()? != "execution_error" {
@@ -47,13 +47,13 @@ impl Status {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RemoteKind {
+pub(crate) enum RemoteKind {
     Output,
     Temp,
 }
 
 impl RemoteKind {
-    pub fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Output => "output",
             Self::Temp => "temp",
@@ -62,17 +62,17 @@ impl RemoteKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RemoteFile {
-    pub filename: String,
-    pub subfolder: String,
-    pub kind: RemoteKind,
+pub(crate) struct RemoteFile {
+    pub(crate) filename: String,
+    pub(crate) subfolder: String,
+    pub(crate) kind: RemoteKind,
 }
 
 impl Client {
     /// Rebuilt for every call rather than cached:
     /// the TLS behaviour rides on the URL scheme,
     /// so a client must not outlive a configuration change.
-    pub fn new(base_url: &str) -> Result<Self, ComfyError> {
+    pub(crate) fn new(base_url: &str) -> Result<Self, ComfyError> {
         // reqwest 0.13 panics in `build()` unless its crypto provider is installed,
         // installing it twice returns Err, which is harmless here.
         let _ = rustls::crypto::ring::default_provider().install_default();
@@ -96,24 +96,16 @@ impl Client {
         })
     }
 
-    pub async fn system_stats(&self) -> Result<String, ComfyError> {
-        let response = self
-            .http
-            .get(self.url("/system_stats"))
-            .send()
-            .await
-            .map_err(|err| self.transport(err))?;
+    pub(crate) async fn system_stats(&self) -> Result<String, ComfyError> {
+        let request = self.http.get(self.url("/system_stats"));
+        let response = self.send(request).await?;
         let status = response.status().as_u16();
-        let body = response.text().await.map_err(|err| self.transport(err))?;
+        let body = self.text(response).await?;
 
-        let value: Json = serde_json::from_str(&body).map_err(|_| ComfyError::HttpStatus {
-            stage: Stage::Submit,
-            status,
-            body: preview_body(&body),
-        })?;
         if status != 200 {
             return Err(json_error(Stage::Submit, status, &body));
         }
+        let value = parse_body(Stage::Submit, status, &body)?;
         let version = value
             .get("comfyui_version")
             .and_then(Json::as_str)
@@ -127,14 +119,12 @@ impl Client {
     /// `HEAD` answers 200/404 with no body (measured),
     /// so a file that ComfyUI already holds costs one round trip and zero bytes,
     /// anything else means a proxy is in the way.
-    pub async fn has_input(&self, name: &str) -> Result<bool, ComfyError> {
-        let response = self
+    pub(crate) async fn has_input(&self, name: &str) -> Result<bool, ComfyError> {
+        let request = self
             .http
             .head(self.url("/view"))
-            .query(&[("filename", name), ("type", "input")])
-            .send()
-            .await
-            .map_err(|err| self.transport(err))?;
+            .query(&[("filename", name), ("type", "input")]);
+        let response = self.send(request).await?;
 
         match response.status().as_u16() {
             200 => Ok(true),
@@ -154,7 +144,11 @@ impl Client {
     /// the `filename` form field is ignored (measured).
     /// `overwrite` keeps uploads idempotent,
     /// and the returned name is still authoritative: ComfyUI suffixes on a collision.
-    pub async fn upload_input(&self, name: &str, bytes: Vec<u8>) -> Result<String, ComfyError> {
+    pub(crate) async fn upload_input(
+        &self,
+        name: &str,
+        bytes: Vec<u8>,
+    ) -> Result<String, ComfyError> {
         let form = reqwest::multipart::Form::new()
             .text("type", "input")
             .text("overwrite", "true")
@@ -163,25 +157,16 @@ impl Client {
                 reqwest::multipart::Part::bytes(bytes).file_name(name.to_string()),
             );
 
-        let response = self
-            .http
-            .post(self.url("/upload/image"))
-            .multipart(form)
-            .send()
-            .await
-            .map_err(|err| self.transport(err))?;
+        let request = self.http.post(self.url("/upload/image")).multipart(form);
+        let response = self.send(request).await?;
         let status = response.status().as_u16();
-        let body = response.text().await.map_err(|err| self.transport(err))?;
+        let body = self.text(response).await?;
 
         if status != 200 {
             return Err(json_error(Stage::Upload, status, &body));
         }
 
-        let value: Json = serde_json::from_str(&body).map_err(|_| ComfyError::HttpStatus {
-            stage: Stage::Upload,
-            status,
-            body: preview_body(&body),
-        })?;
+        let value = parse_body(Stage::Upload, status, &body)?;
         let stored = value.get("name").and_then(Json::as_str);
         let subfolder = value
             .get("subfolder")
@@ -201,26 +186,20 @@ impl Client {
     /// A 200 alone is not success:
     /// the measured rule is HTTP 200 *and* empty `node_errors`,
     /// a validation failure is a 400 whose body is forwarded unchanged.
-    pub async fn submit(&self, prompt: &Json, client_id: &str) -> Result<SubmitOk, ComfyError> {
+    pub(crate) async fn submit(
+        &self,
+        prompt: &Json,
+        client_id: &str,
+    ) -> Result<SubmitOk, ComfyError> {
         let payload = serde_json::json!({ "prompt": prompt, "client_id": client_id });
-        let response = self
-            .http
-            .post(self.url("/prompt"))
-            .json(&payload)
-            .send()
-            .await
-            .map_err(|err| self.transport(err))?;
+        let request = self.http.post(self.url("/prompt")).json(&payload);
+        let response = self.send(request).await?;
         let status = response.status().as_u16();
-        let body = response.text().await.map_err(|err| self.transport(err))?;
+        let body = self.text(response).await?;
 
         match status {
             200 => {
-                let value: Json =
-                    serde_json::from_str(&body).map_err(|_| ComfyError::HttpStatus {
-                        stage: Stage::Submit,
-                        status,
-                        body: preview_body(&body),
-                    })?;
+                let value = parse_body(Stage::Submit, status, &body)?;
                 let node_errors_empty = value
                     .get("node_errors")
                     .and_then(Json::as_object)
@@ -251,25 +230,20 @@ impl Client {
     }
 
     /// An empty object means "still running", not an error.
-    pub async fn history(&self, prompt_id: &str) -> Result<Option<HistoryEntry>, ComfyError> {
-        let response = self
-            .http
-            // The id must be in the path: without it ComfyUI returns the whole history.
-            .get(self.url(&format!("/history/{prompt_id}")))
-            .send()
-            .await
-            .map_err(|err| self.transport(err))?;
+    pub(crate) async fn history(
+        &self,
+        prompt_id: &str,
+    ) -> Result<Option<HistoryEntry>, ComfyError> {
+        // The id must be in the path: without it ComfyUI returns the whole history.
+        let request = self.http.get(self.url(&format!("/history/{prompt_id}")));
+        let response = self.send(request).await?;
         let status = response.status().as_u16();
-        let body = response.text().await.map_err(|err| self.transport(err))?;
+        let body = self.text(response).await?;
 
         if status != 200 {
             return Err(json_error(Stage::Execution, status, &body));
         }
-        let value: Json = serde_json::from_str(&body).map_err(|_| ComfyError::HttpStatus {
-            stage: Stage::Execution,
-            status,
-            body: preview_body(&body),
-        })?;
+        let value = parse_body(Stage::Execution, status, &body)?;
 
         let Some(entry) = value.get(prompt_id) else {
             return Ok(None);
@@ -303,20 +277,15 @@ impl Client {
         }))
     }
 
-    pub async fn download(&self, file: &RemoteFile) -> Result<Vec<u8>, ComfyError> {
+    pub(crate) async fn download(&self, file: &RemoteFile) -> Result<Vec<u8>, ComfyError> {
         // Real ComfyUI file names contain non-ASCII characters,
         // and a raw query would 400 the request line, `.query()` percent-encodes them.
-        let response = self
-            .http
-            .get(self.url("/view"))
-            .query(&[
-                ("filename", file.filename.as_str()),
-                ("subfolder", file.subfolder.as_str()),
-                ("type", file.kind.as_str()),
-            ])
-            .send()
-            .await
-            .map_err(|err| self.transport(err))?;
+        let request = self.http.get(self.url("/view")).query(&[
+            ("filename", file.filename.as_str()),
+            ("subfolder", file.subfolder.as_str()),
+            ("type", file.kind.as_str()),
+        ]);
+        let response = self.send(request).await?;
         let status = response.status().as_u16();
 
         // A 404 body is empty rather than JSON, so there is nothing to parse.
@@ -333,7 +302,7 @@ impl Client {
                 .map_err(|err| self.transport(err));
         }
 
-        let body = response.text().await.map_err(|err| self.transport(err))?;
+        let body = self.text(response).await?;
         Err(ComfyError::HttpStatus {
             stage: Stage::Download,
             status,
@@ -345,12 +314,31 @@ impl Client {
         format!("{}{path}", self.base)
     }
 
+    async fn send(
+        &self,
+        request: reqwest::RequestBuilder,
+    ) -> Result<reqwest::Response, ComfyError> {
+        request.send().await.map_err(|err| self.transport(err))
+    }
+
+    async fn text(&self, response: reqwest::Response) -> Result<String, ComfyError> {
+        response.text().await.map_err(|err| self.transport(err))
+    }
+
     fn transport(&self, err: reqwest::Error) -> ComfyError {
         ComfyError::Transport {
             url: self.base.clone(),
             detail: err.to_string(),
         }
     }
+}
+
+fn parse_body(stage: Stage, status: u16, body: &str) -> Result<Json, ComfyError> {
+    serde_json::from_str(body).map_err(|_| ComfyError::HttpStatus {
+        stage,
+        status,
+        body: preview_body(body),
+    })
 }
 
 // Non-200 handling: a JSON body is forwarded verbatim,
@@ -376,7 +364,7 @@ fn pretty(value: &Json) -> String {
 /// `outputs` mixes images, dims and text,
 /// only objects with a `filename` are downloadable,
 /// and `type=output` wins over `temp` so no image is fetched twice.
-pub fn collect_files(outputs: &Json) -> Vec<RemoteFile> {
+pub(crate) fn collect_files(outputs: &Json) -> Vec<RemoteFile> {
     let mut found = Vec::new();
 
     let Some(nodes) = outputs.as_object() else {
@@ -426,7 +414,8 @@ fn collect_array(items: &[Json], found: &mut Vec<RemoteFile>) {
 }
 
 fn is_https(url: &str) -> bool {
-    url.len() >= 8 && url[..8].eq_ignore_ascii_case("https://")
+    url.get(..8)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
 }
 
 // reqwest's own Display is only "builder error" or "error sending request",
@@ -495,5 +484,13 @@ mod tests {
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].kind, RemoteKind::Temp);
         assert_eq!(files[0].subfolder, "");
+    }
+
+    #[test]
+    fn is_https_does_not_panic_on_non_ascii_prefix() {
+        assert!(is_https("https://example.com"));
+        assert!(is_https("HTTPS://example.com"));
+        assert!(!is_https("http://example.com"));
+        assert!(!is_https("éééaé"));
     }
 }

@@ -1,4 +1,5 @@
 use std::fs;
+use std::path::PathBuf;
 
 use tempfile::TempDir;
 
@@ -57,7 +58,7 @@ fn make_in(dir: &Path, name: &str) -> PathBuf {
 #[test]
 fn loads_a_valid_pair() {
     let root = TempDir::new().unwrap();
-    let json = make(root.path(), "sdxl_portrait");
+    make(root.path(), "sdxl_portrait");
 
     let workflows = load(root.path(), &hosts(&["local"]));
 
@@ -65,7 +66,6 @@ fn loads_a_valid_pair() {
     assert_eq!(workflow.host, "local");
     assert_eq!(workflow.name, "sdxl_portrait");
     assert_eq!(workflow.description, "test workflow");
-    assert_eq!(workflow.path, json);
     assert_eq!(workflow.manifest.params.len(), 2);
     assert!(workflow.manifest.params["seed"].random);
     assert_eq!(workflow.json["6"]["inputs"]["text"], Json::from("a cat"));
@@ -96,7 +96,7 @@ fn a_broken_pair_is_left_out_but_the_others_still_load() {
     fs::write(dir.join("bad.json"), b"not json").unwrap();
     fs::write(dir.join("bad.toml"), b"also not toml").unwrap();
     let workflows = load(all_broken.path(), &hosts(&["local"]));
-    assert!(workflows.is_empty());
+    assert_eq!(workflows.len(), 0);
     assert!(!workflows.broken().is_empty());
 }
 
@@ -169,7 +169,6 @@ fn loads_and_sorts_by_name() {
     assert_eq!(names, ["Beta", "alpha", "zeta", "Ünicode"]);
     assert!(workflows.get("local", "alpha").is_some());
     assert!(workflows.get("local", "nope").is_none());
-    assert!(!workflows.is_empty());
 }
 
 #[test]
@@ -192,13 +191,13 @@ fn a_host_without_a_directory_has_no_workflows() {
 
     let workflows = load(root.path(), &hosts(&["local"]));
 
-    assert!(workflows.is_empty());
+    assert_eq!(workflows.len(), 0);
     assert!(workflows.broken().is_empty());
     assert!(workflows.host("local").is_some());
 
     // The default config points at a directory that does not exist yet: 0 workflows, not a failure.
     let missing = load(&root.path().join("nope"), &hosts(&["local"]));
-    assert!(missing.is_empty());
+    assert_eq!(missing.len(), 0);
     assert!(missing.broken().is_empty());
 }
 
@@ -229,7 +228,7 @@ fn a_flat_pair_at_the_root_is_reported() {
 
     let workflows = load(root.path(), &hosts(&["local"]));
 
-    assert!(workflows.is_empty());
+    assert_eq!(workflows.len(), 0);
     assert!(
         workflows
             .broken()
@@ -295,7 +294,7 @@ fn root_must_be_directory() {
 
     let workflows = load(&file, &hosts(&["local"]));
 
-    assert!(workflows.is_empty());
+    assert_eq!(workflows.len(), 0);
     assert_eq!(workflows.broken().len(), 1, "{:?}", workflows.broken());
     assert!(
         workflows.broken()[0].message.contains("not a directory"),

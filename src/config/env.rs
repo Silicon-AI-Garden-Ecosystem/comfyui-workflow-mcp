@@ -5,34 +5,32 @@ use std::path::Path;
 
 use serde::Deserialize;
 
+use super::builtin::ENV_TOML;
 use super::validate_name;
 
 // Endpoints are a list, not a set of keys:
 // the file is a contract with a shape,
 // and an array keeps the order the user wrote them in.
-const BUILTIN_ENV: &str = include_str!("../../sim/env.toml");
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Host {
-    pub name: String,
-    pub description: String,
-    pub base_url: String,
+pub(crate) struct Host {
+    pub(crate) name: String,
+    pub(crate) description: String,
+    pub(crate) base_url: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Env {
-    pub hosts: Vec<Host>,
+pub(super) struct Env {
+    pub(super) hosts: Vec<Host>,
 }
 
-pub fn load(env_file: &Path) -> Result<Env, String> {
+pub(super) fn load(env_file: &Path) -> Result<Env, String> {
     match fs::read_to_string(env_file) {
         Ok(text) => parse(&text, &env_file.display().to_string()),
         // A missing file is the normal first run: the built-in list points at localhost.
-        Err(err) if err.kind() == ErrorKind::NotFound => {
-            parse(BUILTIN_ENV, "sim/env.toml (built in)")
-        }
+        Err(err) if err.kind() == ErrorKind::NotFound => parse(ENV_TOML, "sim/env.toml (built in)"),
         Err(err) => Err(format!("{}: {err}", env_file.display())),
     }
 }
@@ -69,7 +67,7 @@ mod tests {
     }
 
     fn builtin_env() -> Env {
-        parse(BUILTIN_ENV, "sim/env.toml").unwrap()
+        parse(ENV_TOML, "sim/env.toml").unwrap()
     }
 
     #[test]

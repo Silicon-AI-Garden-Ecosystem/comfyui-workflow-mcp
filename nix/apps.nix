@@ -15,6 +15,7 @@
           })
           (
             lib.filterAttrs (_: pkg: pkg != null) {
+              default = pkgs.comfyui-workflow-mcp;
               inherit (pkgs)
                 comfyui-workflow-mcp
                 ;

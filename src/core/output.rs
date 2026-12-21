@@ -10,7 +10,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub fn utc_stamp(now: SystemTime) -> String {
+fn utc_stamp(now: SystemTime) -> String {
     let secs = now
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -40,7 +40,7 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-pub fn create_run_dir(root: &Path, name: &str, now: SystemTime) -> io::Result<PathBuf> {
+pub(crate) fn create_run_dir(root: &Path, name: &str, now: SystemTime) -> io::Result<PathBuf> {
     let base = root.join(name);
     fs::create_dir_all(&base)?;
     let stamp = utc_stamp(now);
@@ -62,7 +62,7 @@ pub fn create_run_dir(root: &Path, name: &str, now: SystemTime) -> io::Result<Pa
 }
 
 /// `create_new`, never overwrite: a collision must not destroy an earlier run.
-pub fn write_slot(dir: &Path, index: usize, ext: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+pub(crate) fn write_slot(dir: &Path, index: usize, ext: &str, bytes: &[u8]) -> io::Result<PathBuf> {
     let ext = ext.trim_start_matches('.');
     let ext = if ext.is_empty() { "bin" } else { ext };
     for i in index..index + 10_000 {
@@ -82,7 +82,7 @@ pub fn write_slot(dir: &Path, index: usize, ext: &str, bytes: &[u8]) -> io::Resu
     )))
 }
 
-pub fn extension_of(filename: &str) -> String {
+pub(crate) fn extension_of(filename: &str) -> String {
     Path::new(filename)
         .extension()
         .and_then(|e| e.to_str())

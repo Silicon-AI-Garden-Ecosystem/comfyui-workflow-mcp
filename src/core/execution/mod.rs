@@ -4,7 +4,6 @@
 //! ComfyUI serializes its own queue,
 //! and a second scheduler could only ever disagree with it.
 
-use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -12,24 +11,20 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value as Json};
 
-use tokio::task::JoinSet;
-
 use crate::config::Workflow;
 use crate::core::comfy::{self, Client};
 use crate::core::error::{ComfyError, ParamError, Stage};
-use crate::core::file;
 use crate::core::messages::{Messages, builtin, fill};
 use crate::core::output;
 use crate::core::overrides;
-use crate::core::overrides::FileSlot;
 
-// comfyui serializes its own queue,
-// four uploads in flight is enough to hide latency,
-// without flooding a server that may be running on the same machine.
-const UPLOAD_CONCURRENCY: usize = 4;
+mod upload;
+
+#[cfg(test)]
+mod tests;
 
 #[derive(Debug)]
-pub enum RunError {
+pub(crate) enum RunError {
     Params(ParamError),
     Comfy(ComfyError),
     /// Independent failures: pre-flight checks report all of them at once, not the first.
@@ -51,10 +46,17 @@ pub enum RunError {
 }
 
 impl RunError {
+    fn io(path: impl Into<PathBuf>, err: impl ToString) -> Self {
+        Self::Io {
+            path: path.into(),
+            detail: err.to_string(),
+        }
+    }
+
     /// Every branch defers to `[messages]`,
     /// the legacy `Display` below uses the builtin copy,
     /// so logs and the tests that predate the table keep their exact wording.
-    pub fn render(&self, messages: &Messages) -> String {
+    pub(crate) fn render(&self, messages: &Messages) -> String {
         let run = &messages.run;
         match self {
             Self::Params(err) => err.render(messages),
@@ -91,18 +93,9 @@ impl From<ComfyError> for RunError {
     }
 }
 
-impl From<std::io::Error> for RunError {
-    fn from(value: std::io::Error) -> Self {
-        Self::Io {
-            path: PathBuf::new(),
-            detail: value.to_string(),
-        }
-    }
-}
-
 /// Only the directory comes back,
 /// a drawn value stays in the artifacts, not in the response.
-pub async fn execute(
+pub(crate) async fn execute(
     client: &Client,
     workflow: &Workflow,
     params: Option<&Map<String, Json>>,
@@ -129,7 +122,7 @@ pub async fn execute(
         deadline,
         timeout,
         &messages.run.stage_upload,
-        upload_files(client, &files, messages),
+        upload::upload_files(client, &files, messages),
     )
     .await?;
     overrides::apply_files(&mut prompt, &names).map_err(RunError::MissingField)?;
@@ -147,13 +140,8 @@ pub async fn execute(
     // One directory per host and workflow:
     // two hosts may well have a workflow of the same name, and their artifacts must not mix.
     let host_root = root.join(&workflow.host);
-    let dir =
-        output::create_run_dir(&host_root, &workflow.name, SystemTime::now()).map_err(|err| {
-            RunError::Io {
-                path: host_root.clone(),
-                detail: err.to_string(),
-            }
-        })?;
+    let dir = output::create_run_dir(&host_root, &workflow.name, SystemTime::now())
+        .map_err(|err| RunError::io(host_root.clone(), err))?;
     write_workflow(&dir, &prompt)?;
 
     let submitted = match phase(
@@ -194,8 +182,27 @@ pub async fn execute(
         "execution finished"
     );
 
+    let payloads = download_files(client, &remote, deadline, timeout, messages).await?;
+    let written = write_files(&dir, payloads).map_err(|err| RunError::io(dir.clone(), err))?;
+    tracing::info!(
+        dir = %dir.display(),
+        written = written,
+        "run directory ready"
+    );
+
+    let dir = std::fs::canonicalize(&dir).map_err(|err| RunError::io(dir.clone(), err))?;
+    Ok(dir)
+}
+
+async fn download_files(
+    client: &Client,
+    remote: &[comfy::RemoteFile],
+    deadline: Instant,
+    timeout: Duration,
+    messages: &Messages,
+) -> Result<Vec<(String, Vec<u8>)>, RunError> {
     let mut payloads = Vec::with_capacity(remote.len());
-    for file in &remote {
+    for file in remote {
         let bytes = phase(
             deadline,
             timeout,
@@ -212,135 +219,7 @@ pub async fn execute(
         );
         payloads.push((file.filename.clone(), bytes));
     }
-
-    let written = write_files(&dir, payloads).map_err(|err| RunError::Io {
-        path: dir.clone(),
-        detail: err.to_string(),
-    })?;
-    tracing::info!(
-        dir = %dir.display(),
-        written = written.len(),
-        "run directory ready"
-    );
-
-    let dir = std::fs::canonicalize(&dir).map_err(|err| RunError::Io {
-        path: dir.clone(),
-        detail: err.to_string(),
-    })?;
-    Ok(dir)
-}
-
-// Uploading is content-addressed:
-// identical bytes always get the same name,
-// so one file named by two parameters is hashed once and uploaded once.
-// Hashing finishes before any upload starts,
-// so a local problem is reported without touching the network.
-async fn upload_files(
-    client: &Client,
-    files: &[FileSlot],
-    messages: &Messages,
-) -> Result<Vec<(String, String)>, RunError> {
-    let mut located = Vec::with_capacity(files.len());
-    let mut failures = Vec::new();
-    for slot in files {
-        match file::locate(&slot.path) {
-            Ok((path, name)) => located.push((slot.pointer.clone(), path, name)),
-            Err(err) => failures.push(err.render(messages)),
-        }
-    }
-    if !failures.is_empty() {
-        return Err(RunError::Multiple(failures));
-    }
-
-    let mut uploaded = Vec::new();
-    for window in unique_files(&located).chunks(UPLOAD_CONCURRENCY) {
-        let mut tasks = JoinSet::new();
-        for (name, path) in window {
-            let client = client.clone();
-            let name = name.clone();
-            let path = path.clone();
-            let messages = messages.clone();
-            tasks.spawn(async move { upload_one(&client, &path, &name, &messages).await });
-        }
-        while let Some(joined) = tasks.join_next().await {
-            match joined {
-                Ok(Ok(pair)) => uploaded.push(pair),
-                Ok(Err(message)) => failures.push(message),
-                Err(err) => failures.push(err.to_string()),
-            }
-        }
-    }
-    if !failures.is_empty() {
-        return Err(RunError::Multiple(failures));
-    }
-
-    let stored_by_name: HashMap<String, String> = uploaded.into_iter().collect();
-    let (named, missing) = attach_names(&located, &stored_by_name, messages);
-    failures.extend(missing);
-    if failures.is_empty() {
-        Ok(named)
-    } else {
-        Err(RunError::Multiple(failures))
-    }
-}
-
-// One content can be named by several parameters,
-// so the lookup must not consume the entry the next pointer needs.
-fn attach_names(
-    located: &[(String, PathBuf, String)],
-    stored_by_name: &HashMap<String, String>,
-    messages: &Messages,
-) -> (Vec<(String, String)>, Vec<String>) {
-    let mut named = Vec::with_capacity(located.len());
-    let mut failures = Vec::new();
-    for (pointer, _, name) in located {
-        match stored_by_name.get(name) {
-            Some(stored) => named.push((pointer.clone(), stored.clone())),
-            None => failures.push(fill(&messages.run.missing_upload_name, &[("name", name)])),
-        }
-    }
-    (named, failures)
-}
-
-// One entry per distinct content name, in the order the parameters asked for them.
-fn unique_files(located: &[(String, PathBuf, String)]) -> Vec<(String, PathBuf)> {
-    let mut unique: Vec<(String, PathBuf)> = Vec::with_capacity(located.len());
-    for (_, path, name) in located {
-        if !unique.iter().any(|(known, _)| known == name) {
-            unique.push((name.clone(), path.clone()));
-        }
-    }
-    unique
-}
-
-async fn upload_one(
-    client: &Client,
-    path: &Path,
-    name: &str,
-    messages: &Messages,
-) -> Result<(String, String), String> {
-    if client
-        .has_input(name)
-        .await
-        .map_err(|err| err.render(messages))?
-    {
-        return Ok((name.to_string(), name.to_string()));
-    }
-
-    let bytes = std::fs::read(path).map_err(|err| {
-        fill(
-            &messages.files.read,
-            &[
-                ("path", &path.display().to_string()),
-                ("detail", &err.to_string()),
-            ],
-        )
-    })?;
-    let stored = client
-        .upload_input(name, bytes)
-        .await
-        .map_err(|err| err.render(messages))?;
-    Ok((name.to_string(), stored))
+    Ok(payloads)
 }
 
 async fn poll(
@@ -417,104 +296,16 @@ where
 
 fn write_workflow(dir: &Path, prompt: &Json) -> Result<(), RunError> {
     let path = dir.join("workflow.json");
-    let bytes = serde_json::to_vec_pretty(prompt).map_err(|err| RunError::Io {
-        path: path.clone(),
-        detail: err.to_string(),
-    })?;
-    std::fs::write(&path, bytes).map_err(|err| RunError::Io {
-        path,
-        detail: err.to_string(),
-    })
+    let bytes = serde_json::to_vec_pretty(prompt).map_err(|err| RunError::io(path.clone(), err))?;
+    std::fs::write(&path, bytes).map_err(|err| RunError::io(path, err))
 }
 
-fn write_files(dir: &Path, files: Vec<(String, Vec<u8>)>) -> std::io::Result<Vec<PathBuf>> {
-    let mut written = Vec::with_capacity(files.len());
+fn write_files(dir: &Path, files: Vec<(String, Vec<u8>)>) -> std::io::Result<usize> {
+    let count = files.len();
     for (index, (filename, bytes)) in files.into_iter().enumerate() {
         let ext = output::extension_of(&filename);
         // `create_new`: a collision must not silently overwrite an earlier run.
-        written.push(output::write_slot(dir, index, &ext, &bytes)?);
+        output::write_slot(dir, index, &ext, &bytes)?;
     }
-    Ok(written)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::future::pending;
-
-    #[test]
-    fn the_same_content_is_uploaded_once() {
-        let located = vec![
-            (
-                "/6/inputs/image".to_string(),
-                PathBuf::from("/a.png"),
-                "abc.png".to_string(),
-            ),
-            (
-                "/9/inputs/image".to_string(),
-                PathBuf::from("/b.png"),
-                "abc.png".to_string(),
-            ),
-            (
-                "/7/inputs/image".to_string(),
-                PathBuf::from("/c.png"),
-                "def.png".to_string(),
-            ),
-        ];
-
-        assert_eq!(
-            unique_files(&located),
-            vec![
-                ("abc.png".to_string(), PathBuf::from("/a.png")),
-                ("def.png".to_string(), PathBuf::from("/c.png")),
-            ]
-        );
-    }
-
-    #[test]
-    fn one_upload_names_every_parameter_that_shares_it() {
-        let messages = builtin();
-        let located = vec![
-            (
-                "/8/inputs/audio".to_string(),
-                PathBuf::from("/a.flac"),
-                "abc.flac".to_string(),
-            ),
-            (
-                "/11/inputs/audio".to_string(),
-                PathBuf::from("/a.flac"),
-                "abc.flac".to_string(),
-            ),
-        ];
-        let stored = HashMap::from([("abc.flac".to_string(), "abc.flac".to_string())]);
-
-        let (named, failures) = attach_names(&located, &stored, messages);
-
-        assert!(failures.is_empty());
-        assert_eq!(
-            named,
-            vec![
-                ("/8/inputs/audio".to_string(), "abc.flac".to_string()),
-                ("/11/inputs/audio".to_string(), "abc.flac".to_string()),
-            ]
-        );
-    }
-
-    #[tokio::test]
-    async fn a_phase_past_the_deadline_names_the_stage() {
-        let messages = builtin();
-        let err = phase::<(), RunError>(
-            Instant::now(),
-            Duration::from_secs(300),
-            &messages.run.stage_upload,
-            pending(),
-        )
-        .await
-        .unwrap_err();
-
-        assert_eq!(
-            err.to_string(),
-            "timed out after 300s while uploading files"
-        );
-    }
+    Ok(count)
 }

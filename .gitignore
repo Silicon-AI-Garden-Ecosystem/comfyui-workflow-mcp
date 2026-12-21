@@ -2,4 +2,5 @@ dprint.json
 result
 
 .direnv/
+.home/
 target/

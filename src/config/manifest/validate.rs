@@ -6,11 +6,9 @@ use super::*;
 use crate::core::error::LoadError;
 
 impl Manifest {
-    /// The checks that need the workflow JSON:
-    /// the target must exist, be a writable leaf and match the declared type.
-    /// Every problem is collected, so one round reports them all,
+    /// Every problem is collected so one round reports them all;
     /// the spans are gone here, so these errors carry the file but no line.
-    pub fn validate(&self, json: &Json, path: &Path) -> Result<(), Vec<LoadError>> {
+    pub(crate) fn validate(&self, json: &Json, path: &Path) -> Result<(), Vec<LoadError>> {
         let at = LoadError::at_file(path);
         let mut errors = Vec::new();
 

@@ -16,12 +16,13 @@ use serde_json::{Map, Value as Json};
 use crate::config::{self, Descriptions};
 use crate::core::comfy::Client;
 use crate::core::execution;
+use crate::core::home;
 use crate::core::messages::{Messages, fill};
 
 use super::{Server, args_schema, fail, text, unknown_host, unknown_workflow};
 
 #[derive(Debug, Deserialize, JsonSchema)]
-pub(super) struct RunArgs {
+struct RunArgs {
     #[serde(default)]
     host_name: Option<String>,
     #[serde(default)]
@@ -57,47 +58,41 @@ impl Server {
             Err(err) => return Ok(fail(err.clone())),
         };
 
-        let host_defaulted = args.host_name.is_none();
-        let Some(host_name) = args
-            .host_name
-            .or_else(|| defaults.and_then(|d| d.host_name.clone()))
-        else {
-            return Ok(fail(fill(
-                &messages.tools.missing_arg,
-                &[("key", "host_name"), ("path", &default_path)],
-            )));
+        let (host_name, host_defaulted) = match resolve_arg(
+            args.host_name,
+            defaults.and_then(|d| d.host_name.clone()),
+            "host_name",
+            &default_path,
+            messages,
+        ) {
+            Ok(resolved) => resolved,
+            Err(message) => return Ok(fail(message)),
         };
 
-        let workflow_defaulted = args.workflow_name.is_none();
-        let Some(workflow_name) = args
-            .workflow_name
-            .or_else(|| defaults.and_then(|d| d.workflow_name.clone()))
-        else {
-            return Ok(fail(fill(
-                &messages.tools.missing_arg,
-                &[("key", "workflow_name"), ("path", &default_path)],
-            )));
+        let (workflow_name, workflow_defaulted) = match resolve_arg(
+            args.workflow_name,
+            defaults.and_then(|d| d.workflow_name.clone()),
+            "workflow_name",
+            &default_path,
+            messages,
+        ) {
+            Ok(resolved) => resolved,
+            Err(message) => return Ok(fail(message)),
         };
 
         let Some(host) = loaded.workflows.host(&host_name) else {
             let mut message = unknown_host(&loaded.workflows, &host_name, messages);
-            if host_defaulted {
-                message.push_str(&fill(
-                    &messages.tools.from_defaults,
-                    &[("path", &default_path)],
-                ));
-            }
+            message.push_str(&from_defaults_note(host_defaulted, &default_path, messages));
             return Ok(fail(message));
         };
         let Some(workflow) = loaded.workflows.get(&host_name, &workflow_name) else {
             let mut message =
                 unknown_workflow(&loaded.workflows, &host_name, &workflow_name, messages);
-            if workflow_defaulted {
-                message.push_str(&fill(
-                    &messages.tools.from_defaults,
-                    &[("path", &default_path)],
-                ));
-            }
+            message.push_str(&from_defaults_note(
+                workflow_defaulted,
+                &default_path,
+                messages,
+            ));
             return Ok(fail(message));
         };
 
@@ -116,7 +111,7 @@ impl Server {
         let root = match output_root(
             output_path,
             &loaded.setting.paths.output_dir,
-            &crate::core::home::dir(),
+            &home::dir(),
             messages,
         ) {
             Ok(root) => root,
@@ -163,6 +158,33 @@ impl Server {
     }
 }
 
+fn resolve_arg(
+    value: Option<String>,
+    fallback: Option<String>,
+    key: &str,
+    default_path: &str,
+    messages: &Messages,
+) -> Result<(String, bool), String> {
+    let defaulted = value.is_none();
+    value
+        .or(fallback)
+        .map(|value| (value, defaulted))
+        .ok_or_else(|| {
+            fill(
+                &messages.tools.missing_arg,
+                &[("key", key), ("path", default_path)],
+            )
+        })
+}
+
+fn from_defaults_note(defaulted: bool, default_path: &str, messages: &Messages) -> String {
+    if defaulted {
+        fill(&messages.tools.from_defaults, &[("path", default_path)])
+    } else {
+        String::new()
+    }
+}
+
 pub(super) fn tool(descriptions: &Descriptions) -> Tool {
     let host_arg = format!(
         "{} {}",
@@ -193,27 +215,15 @@ fn output_root(
     home: &Path,
     messages: &Messages,
 ) -> Result<PathBuf, String> {
-    match raw {
-        None => Ok(default_root.to_path_buf()),
-        Some(raw) => expand_output_root(raw, home, messages),
-    }
-}
-
-fn expand_output_root(raw: &str, home: &Path, messages: &Messages) -> Result<PathBuf, String> {
+    let Some(raw) = raw else {
+        return Ok(default_root.to_path_buf());
+    };
     let raw = raw.trim();
     if raw.is_empty() {
         return Err(messages.tools.output_path_empty.clone());
     }
 
-    let path = if raw == "~" || raw.starts_with("~/") {
-        if raw == "~" {
-            home.to_path_buf()
-        } else {
-            home.join(&raw[2..])
-        }
-    } else {
-        PathBuf::from(raw)
-    };
+    let path = home::expand_tilde(raw, home);
 
     if !path.is_absolute() {
         return Err(fill(
@@ -226,14 +236,20 @@ fn expand_output_root(raw: &str, home: &Path, messages: &Messages) -> Result<Pat
 
 #[cfg(test)]
 mod tests {
-    use super::{expand_output_root, output_root};
+    use super::output_root;
     use crate::core::messages::builtin;
     use std::path::{Path, PathBuf};
 
     #[test]
     fn absolute_output_path_is_kept() {
         assert_eq!(
-            expand_output_root("/data/out", Path::new("/home/u"), builtin()).unwrap(),
+            output_root(
+                Some("/data/out"),
+                Path::new("/cfg/out"),
+                Path::new("/home/u"),
+                builtin()
+            )
+            .unwrap(),
             PathBuf::from("/data/out")
         );
     }
@@ -241,21 +257,49 @@ mod tests {
     #[test]
     fn tilde_expands_to_home() {
         assert_eq!(
-            expand_output_root("~/images", Path::new("/home/u"), builtin()).unwrap(),
+            output_root(
+                Some("~/images"),
+                Path::new("/cfg/out"),
+                Path::new("/home/u"),
+                builtin()
+            )
+            .unwrap(),
             PathBuf::from("/home/u/images")
         );
         assert_eq!(
-            expand_output_root("~", Path::new("/home/u"), builtin()).unwrap(),
+            output_root(
+                Some("~"),
+                Path::new("/cfg/out"),
+                Path::new("/home/u"),
+                builtin()
+            )
+            .unwrap(),
             PathBuf::from("/home/u")
         );
-        assert!(expand_output_root("~x", Path::new("/home/u"), builtin()).is_err());
+        assert!(
+            output_root(
+                Some("~x"),
+                Path::new("/cfg/out"),
+                Path::new("/home/u"),
+                builtin()
+            )
+            .is_err()
+        );
     }
 
     #[test]
     fn relative_and_empty_are_rejected() {
-        assert!(expand_output_root("out", Path::new("/home/u"), builtin()).is_err());
-        assert!(expand_output_root("", Path::new("/home/u"), builtin()).is_err());
-        assert!(expand_output_root("   ", Path::new("/home/u"), builtin()).is_err());
+        for raw in ["out", "", "   "] {
+            assert!(
+                output_root(
+                    Some(raw),
+                    Path::new("/cfg/out"),
+                    Path::new("/home/u"),
+                    builtin()
+                )
+                .is_err()
+            );
+        }
     }
 
     #[test]
