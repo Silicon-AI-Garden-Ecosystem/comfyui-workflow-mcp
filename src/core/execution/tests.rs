@@ -2,8 +2,9 @@ use std::future::pending;
 use std::time::{Duration, Instant};
 
 use crate::core::messages::builtin;
+use crate::core::result::RunError;
 
-use super::{RunError, phase};
+use super::phase;
 
 #[tokio::test]
 async fn a_phase_past_the_deadline_names_the_stage() {

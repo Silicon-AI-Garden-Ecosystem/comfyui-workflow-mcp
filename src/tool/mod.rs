@@ -11,7 +11,7 @@ use std::process::ExitCode;
 use rmcp::handler::server::common::schema_for_input;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolResult, ContentBlock, ListToolsResult, PaginatedRequestParams};
+use rmcp::model::{ListToolsResult, PaginatedRequestParams};
 use rmcp::schemars::JsonSchema;
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt, tool_handler, transport::stdio};
@@ -139,12 +139,4 @@ fn unknown_workflow(workflows: &Workflows, host: &str, name: &str, messages: &Me
             ("names", &names.join(&messages.list_separator)),
         ],
     )
-}
-
-fn text(body: impl Into<String>) -> CallToolResult {
-    CallToolResult::success(vec![ContentBlock::text(body.into())])
-}
-
-fn fail(body: impl Into<String>) -> CallToolResult {
-    CallToolResult::error(vec![ContentBlock::text(body.into())])
 }

@@ -1,6 +1,6 @@
 //! Running is one submission and one directory of artifacts:
-//! the tool answers with the directory,
-//! because the caller knows what it sent and the artifacts carry the rest.
+//! the tool answers with the directory and each expected output's status,
+//! while the caller knows what it sent and the artifacts carry the values.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -18,8 +18,9 @@ use crate::core::comfy::Client;
 use crate::core::execution;
 use crate::core::home;
 use crate::core::messages::{Messages, fill};
+use crate::core::output::{fail, run_failure, run_success, with_run_output_schema};
 
-use super::{Server, args_schema, fail, text, unknown_host, unknown_workflow};
+use super::{Server, args_schema, unknown_host, unknown_workflow};
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct RunArgs {
@@ -152,8 +153,8 @@ impl Server {
         )
         .await
         {
-            Ok(dir) => Ok(text(dir.display().to_string())),
-            Err(err) => Ok(fail(err.render(messages))),
+            Ok(output) => Ok(run_success(&output)),
+            Err(failure) => Ok(run_failure(failure.render(messages), failure.output())),
         }
     }
 }
@@ -194,7 +195,7 @@ pub(super) fn tool(descriptions: &Descriptions) -> Tool {
         "{} {}",
         descriptions.workflow_name_arg, descriptions.default_args_note
     );
-    Tool::new(
+    with_run_output_schema(Tool::new(
         "run",
         descriptions.run_tool.clone(),
         args_schema::<RunArgs>(&[
@@ -203,7 +204,7 @@ pub(super) fn tool(descriptions: &Descriptions) -> Tool {
             ("output_path", &descriptions.output_path_arg),
             ("timeout_seconds", &descriptions.timeout_seconds_arg),
         ]),
-    )
+    ))
 }
 
 // Only an absolute path or `~/` is accepted:

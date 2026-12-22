@@ -42,7 +42,7 @@ impl std::error::Error for LoadError {}
 
 /// Parameter validation failure: exactly the errors the model is able to fix.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum ParamError {
+pub(super) enum ParamError {
     Missing {
         items: Vec<(String, Option<String>)>,
     },
@@ -74,7 +74,7 @@ impl ParamError {
     /// The wording lives in `[messages]`,
     /// this only decides which template and which arguments.
     /// Lists share one separator, so a translation stays consistent.
-    pub(crate) fn render(&self, messages: &Messages) -> String {
+    pub(super) fn render(&self, messages: &Messages) -> String {
         let params = &messages.params;
         let separator = messages.list_separator.as_str();
         match self {
@@ -250,7 +250,7 @@ impl std::error::Error for ComfyError {}
 /// A model-supplied path that cannot become an uploaded file:
 /// every variant names the file the caller can fix, and nothing here talks about HTTP.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum FileError {
+pub(super) enum FileError {
     NotAbsolute { raw: String },
     NoExtension { path: String },
     NotFound { path: String },
@@ -259,7 +259,7 @@ pub(crate) enum FileError {
 }
 
 impl FileError {
-    pub(crate) fn render(&self, messages: &Messages) -> String {
+    pub(super) fn render(&self, messages: &Messages) -> String {
         let files = &messages.files;
         match self {
             Self::NotAbsolute { raw } => fill(&files.not_absolute, &[("raw", raw)]),
@@ -280,7 +280,7 @@ impl fmt::Display for FileError {
 impl std::error::Error for FileError {}
 
 /// Cut to 500 bytes: a proxy's HTML page must not become the model's context.
-pub(crate) fn preview_body(body: &str) -> String {
+pub(super) fn preview_body(body: &str) -> String {
     const LIMIT: usize = 500;
     if body.len() <= LIMIT {
         return body.to_string();

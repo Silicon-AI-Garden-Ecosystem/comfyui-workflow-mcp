@@ -7,10 +7,8 @@ use tokio::task::JoinSet;
 use crate::core::comfy::{self, Client};
 use crate::core::error::ComfyError;
 use crate::core::messages::{Messages, fill};
-use crate::core::output;
+use crate::core::result::{OutputFile, RunError, extension_of, slot_path};
 use crate::core::retry::with_retry;
-
-use super::RunError;
 
 // Four downloads in flight hide network latency without flooding a local ComfyUI.
 const DOWNLOAD_CONCURRENCY: usize = 4;
@@ -35,6 +33,18 @@ impl DownloadError {
     }
 }
 
+#[derive(Debug)]
+pub(super) struct DownloadFailure {
+    pub(super) error: RunError,
+    pub(super) files: Vec<OutputFile>,
+}
+
+struct Slot {
+    file: comfy::RemoteFile,
+    name: String,
+    path: PathBuf,
+}
+
 pub(super) async fn download_files(
     client: &Client,
     remote: &[comfy::RemoteFile],
@@ -42,68 +52,119 @@ pub(super) async fn download_files(
     deadline: Instant,
     timeout: Duration,
     messages: &Messages,
-) -> Result<usize, RunError> {
-    let slots: Vec<(&comfy::RemoteFile, PathBuf)> = remote
+) -> Result<Vec<OutputFile>, DownloadFailure> {
+    let slots: Vec<Slot> = remote
         .iter()
         .enumerate()
         .map(|(index, file)| {
-            let ext = output::extension_of(&file.filename);
-            (file, output::slot_path(dir, index, &ext))
+            let ext = extension_of(&file.filename);
+            let path = slot_path(dir, index, &ext);
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            Slot {
+                file: file.clone(),
+                name,
+                path,
+            }
         })
         .collect();
 
-    let mut written = 0usize;
-    let mut failures = Vec::new();
+    let timeout_detail = RunError::Timeout {
+        stage: messages.run.stage_download.clone(),
+        seconds: timeout.as_secs(),
+    }
+    .render(messages);
+    let mut outcomes: Vec<Option<Result<(), String>>> = (0..slots.len()).map(|_| None).collect();
+    let mut stop_detail: Option<String> = None;
 
-    for window in slots.chunks(DOWNLOAD_CONCURRENCY) {
+    for start in (0..slots.len()).step_by(DOWNLOAD_CONCURRENCY) {
+        if stop_detail.is_some() {
+            break;
+        }
+        let end = (start + DOWNLOAD_CONCURRENCY).min(slots.len());
         let mut tasks = JoinSet::new();
-        for (file, path) in window {
+        for (index, slot) in slots.iter().enumerate().take(end).skip(start) {
             let client = client.clone();
-            let file = (*file).clone();
-            let path = path.clone();
+            let file = slot.file.clone();
+            let path = slot.path.clone();
             tasks.spawn(async move {
                 let result = download_one(&client, &file, &path, deadline).await;
-                (path, result)
+                (index, result)
             });
         }
 
         let mut timed_out = false;
+        let mut failed = false;
+        let mut join_error: Option<String> = None;
         while let Some(joined) = tasks.join_next().await {
             match joined {
-                Ok((_path, Ok(()))) => written += 1,
-                Ok((path, Err(err))) => match err.detail(messages) {
-                    Some(detail) => {
-                        let name = path
-                            .file_name()
-                            .map(|name| name.to_string_lossy().into_owned())
-                            .unwrap_or_default();
-                        failures.push(fill(
-                            &messages.run.download_failed,
-                            &[
-                                ("name", &name),
-                                ("path", &path.display().to_string()),
-                                ("detail", &detail),
-                            ],
-                        ));
+                Ok((index, Ok(()))) => outcomes[index] = Some(Ok(())),
+                Ok((index, Err(err))) => {
+                    if matches!(err, DownloadError::Timeout) {
+                        timed_out = true;
                     }
-                    None => timed_out = true,
-                },
-                Err(err) => failures.push(err.to_string()),
+                    let detail = err
+                        .detail(messages)
+                        .unwrap_or_else(|| timeout_detail.clone());
+                    outcomes[index] = Some(Err(detail));
+                    failed = true;
+                }
+                Err(err) => {
+                    failed = true;
+                    join_error.get_or_insert_with(|| err.to_string());
+                }
             }
         }
 
-        if timed_out {
-            return Err(RunError::Timeout {
-                stage: messages.run.stage_download.clone(),
-                seconds: timeout.as_secs(),
-            });
-        }
-        if !failures.is_empty() {
-            return Err(RunError::Multiple(failures));
+        if failed {
+            stop_detail = Some(join_error.unwrap_or_else(|| {
+                if timed_out {
+                    timeout_detail.clone()
+                } else {
+                    messages.run.download_skipped.clone()
+                }
+            }));
         }
     }
 
-    Ok(written)
+    let mut files = Vec::with_capacity(slots.len());
+    let mut failures = Vec::new();
+    for (index, slot) in slots.iter().enumerate() {
+        let error = match outcomes[index].take() {
+            Some(Ok(())) => None,
+            Some(Err(detail)) => Some(detail),
+            None => Some(
+                stop_detail
+                    .clone()
+                    .unwrap_or_else(|| messages.run.download_skipped.clone()),
+            ),
+        };
+        if let Some(detail) = &error {
+            failures.push(fill(
+                &messages.run.download_failed,
+                &[
+                    ("name", &slot.name),
+                    ("path", &slot.path.display().to_string()),
+                    ("detail", detail),
+                ],
+            ));
+        }
+        files.push(OutputFile {
+            name: slot.name.clone(),
+            error,
+        });
+    }
+
+    if failures.is_empty() {
+        Ok(files)
+    } else {
+        Err(DownloadFailure {
+            error: RunError::Multiple(failures),
+            files,
+        })
+    }
 }
 
 async fn download_one(
@@ -257,7 +318,7 @@ mod tests {
         let client = Client::new(&format!("http://{addr}")).unwrap();
         let remote = vec![remote("a.png"), remote("b.png")];
 
-        let written = download_files(
+        let files = download_files(
             &client,
             &remote,
             dir.path(),
@@ -268,7 +329,19 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(written, 2);
+        assert_eq!(
+            files,
+            vec![
+                OutputFile {
+                    name: "0.png".to_string(),
+                    error: None,
+                },
+                OutputFile {
+                    name: "1.png".to_string(),
+                    error: None,
+                },
+            ]
+        );
         assert_eq!(std::fs::read(dir.path().join("0.png")).unwrap(), b"first");
         assert_eq!(std::fs::read(dir.path().join("1.png")).unwrap(), b"second");
         server.join().unwrap();
@@ -293,7 +366,7 @@ mod tests {
         let mut messages = builtin().clone();
         messages.run.download_failed = "CUSTOM {name} | {path} | {detail}".to_string();
 
-        let err = download_files(
+        let failure = download_files(
             &client,
             &[remote("bad.png")],
             dir.path(),
@@ -304,12 +377,20 @@ mod tests {
         .await
         .unwrap_err();
 
-        let text = err.render(&messages);
+        let text = failure.error.render(&messages);
         let expected = dir.path().join("0.png");
         assert!(text.starts_with("CUSTOM 0.png | "), "{text}");
         assert!(text.contains(&expected.display().to_string()), "{text}");
         assert!(text.contains("no such output file"), "{text}");
         assert!(!expected.exists(), "partial output must be removed");
+        assert_eq!(failure.files.len(), 1);
+        assert_eq!(failure.files[0].name, "0.png");
+        let detail = failure.files[0]
+            .error
+            .as_deref()
+            .expect("failed output must carry an error");
+        assert!(!detail.is_empty());
+        assert!(detail.contains("no such output file"), "{detail}");
         server.join().unwrap();
     }
 
@@ -326,7 +407,7 @@ mod tests {
         let client = Client::new(&format!("http://{addr}")).unwrap();
         let remote = vec![remote("bad.png"), remote("good.png")];
 
-        let err = download_files(
+        let failure = download_files(
             &client,
             &remote,
             dir.path(),
@@ -337,10 +418,67 @@ mod tests {
         .await
         .unwrap_err();
 
-        let text = err.render(builtin());
+        let text = failure.error.render(builtin());
         assert!(text.contains("0.png"), "{text}");
         assert!(!dir.path().join("0.png").exists());
         assert_eq!(std::fs::read(dir.path().join("1.png")).unwrap(), b"good");
+        assert_eq!(failure.files.len(), 2);
+        assert_eq!(failure.files[0].name, "0.png");
+        assert!(failure.files[0].error.is_some());
+        assert_eq!(
+            failure.files[1],
+            OutputFile {
+                name: "1.png".to_string(),
+                error: None,
+            }
+        );
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn failure_keeps_unstarted_outputs_as_failed() {
+        let (addr, server) = test_support::spawn_server(4, |request| {
+            if request.contains("filename=bad.png") {
+                test_support::response("404 Not Found", b"")
+            } else {
+                test_support::response("200 OK", b"ok")
+            }
+        });
+        let dir = TempDir::new().unwrap();
+        let client = Client::new(&format!("http://{addr}")).unwrap();
+        let remote = vec![
+            remote("bad.png"),
+            remote("a.png"),
+            remote("b.png"),
+            remote("c.png"),
+            remote("d.png"),
+        ];
+
+        let failure = download_files(
+            &client,
+            &remote,
+            dir.path(),
+            Instant::now() + Duration::from_secs(5),
+            Duration::from_secs(5),
+            builtin(),
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(failure.files.len(), 5);
+        assert!(failure.files[0].error.is_some());
+        for file in &failure.files[1..4] {
+            assert_eq!(file.error, None);
+        }
+        let skipped = failure.files[4]
+            .error
+            .as_deref()
+            .expect("unstarted output must carry an error");
+        assert_eq!(skipped, builtin().run.download_skipped);
+        assert!(!dir.path().join("4.png").exists());
+        let text = failure.error.render(builtin());
+        assert!(text.contains("4.png"), "{text}");
+        assert!(text.contains(&builtin().run.download_skipped), "{text}");
         server.join().unwrap();
     }
 }

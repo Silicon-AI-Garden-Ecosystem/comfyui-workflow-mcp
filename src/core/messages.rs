@@ -65,6 +65,7 @@ pub(crate) struct RunMessages {
     pub(crate) missing_field: String,
     pub(crate) io: String,
     pub(super) download_failed: String,
+    pub(super) download_skipped: String,
     pub(crate) missing_upload_name: String,
     pub(crate) multiple_separator: String,
 }

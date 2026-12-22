@@ -12,8 +12,9 @@ use serde::Deserialize;
 use serde_json::{Map, Value as Json, json};
 
 use crate::config::{self, Descriptions, Param, ParamType, Workflow, Workflows};
+use crate::core::output::{fail, text};
 
-use super::{Server, args_schema, fail, text, unknown_host, unknown_workflow};
+use super::{Server, args_schema, unknown_host, unknown_workflow};
 
 // The field help is not written here:
 // `list_tools` overwrites the schema descriptions from `[descriptions]`,

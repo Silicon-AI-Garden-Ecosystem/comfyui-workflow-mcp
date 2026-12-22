@@ -1,22 +1,21 @@
 //! One run is one directory of artifacts,
-//! and the path of that directory is the whole answer.
+//! and the result carries that directory plus each expected output.
 //! The server keeps no queue, no lock and no run state:
 //! ComfyUI serializes its own queue,
 //! and a second scheduler could only ever disagree with it.
 
-use std::fmt;
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value as Json};
 
 use crate::config::Workflow;
 use crate::core::comfy::{self, Client};
-use crate::core::error::{ComfyError, ParamError, Stage};
-use crate::core::messages::{Messages, builtin, fill};
-use crate::core::output;
+use crate::core::error::{ComfyError, Stage};
+use crate::core::messages::Messages;
 use crate::core::overrides;
+use crate::core::result::{RunError, RunFailure, RunOutput, create_run_dir};
 
 mod download;
 mod upload;
@@ -24,78 +23,8 @@ mod upload;
 #[cfg(test)]
 mod tests;
 
-#[derive(Debug)]
-pub(crate) enum RunError {
-    Params(ParamError),
-    Comfy(ComfyError),
-    /// Independent failures: pre-flight checks report all of them at once, not the first.
-    Multiple(Vec<String>),
-    /// The whole run is bounded by one deadline:
-    /// a stalled connection must not outlive the configured limit,
-    /// just because it is not the polling loop.
-    Timeout {
-        stage: String,
-        seconds: u64,
-    },
-    /// The workflow JSON lost a field the manifest pointed at,
-    /// which can only happen if the file changed after it was loaded.
-    MissingField(String),
-    Io {
-        path: PathBuf,
-        detail: String,
-    },
-}
-
-impl RunError {
-    fn io(path: impl Into<PathBuf>, err: impl ToString) -> Self {
-        Self::Io {
-            path: path.into(),
-            detail: err.to_string(),
-        }
-    }
-
-    /// Every branch defers to `[messages]`,
-    /// the legacy `Display` below uses the builtin copy,
-    /// so logs and the tests that predate the table keep their exact wording.
-    pub(crate) fn render(&self, messages: &Messages) -> String {
-        let run = &messages.run;
-        match self {
-            Self::Params(err) => err.render(messages),
-            Self::Comfy(err) => err.render(messages),
-            Self::Multiple(items) => items.join(&run.multiple_separator),
-            Self::Timeout { stage, seconds } => fill(
-                &run.timeout,
-                &[("seconds", &seconds.to_string()), ("stage", stage)],
-            ),
-            Self::MissingField(pointer) => fill(&run.missing_field, &[("pointer", pointer)]),
-            Self::Io { path, detail } => fill(
-                &run.io,
-                &[("path", &path.display().to_string()), ("detail", detail)],
-            ),
-        }
-    }
-}
-
-impl fmt::Display for RunError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.render(builtin()))
-    }
-}
-
-impl From<ParamError> for RunError {
-    fn from(value: ParamError) -> Self {
-        Self::Params(value)
-    }
-}
-
-impl From<ComfyError> for RunError {
-    fn from(value: ComfyError) -> Self {
-        Self::Comfy(value)
-    }
-}
-
-/// Only the directory comes back,
-/// a drawn value stays in the artifacts, not in the response.
+/// Returns the directory and every expected output:
+/// drawn values stay in the artifacts, not in the response.
 pub(crate) async fn execute(
     client: &Client,
     workflow: &Workflow,
@@ -104,7 +33,7 @@ pub(crate) async fn execute(
     timeout: Duration,
     poll_interval: Duration,
     messages: &Messages,
-) -> Result<PathBuf, RunError> {
+) -> Result<RunOutput, RunFailure> {
     let deadline = Instant::now() + timeout;
 
     let overrides::Resolved {
@@ -128,14 +57,15 @@ pub(crate) async fn execute(
     .await
     {
         Ok(names) => names,
-        Err(err @ RunError::Timeout { .. }) => return Err(err),
+        Err(err @ RunError::Timeout { .. }) => return Err(err.into()),
         Err(_) if Instant::now() >= deadline => {
             return Err(RunError::Timeout {
                 stage: messages.run.stage_upload.clone(),
                 seconds: timeout.as_secs(),
-            });
+            }
+            .into());
         }
-        Err(err) => return Err(err),
+        Err(err) => return Err(err.into()),
     };
     overrides::apply_files(&mut prompt, &names).map_err(RunError::MissingField)?;
 
@@ -152,9 +82,18 @@ pub(crate) async fn execute(
     // One directory per host and workflow:
     // two hosts may well have a workflow of the same name, and their artifacts must not mix.
     let host_root = root.join(&workflow.host);
-    let dir = output::create_run_dir(&host_root, &workflow.name, SystemTime::now())
+    let dir = create_run_dir(&host_root, &workflow.name, SystemTime::now())
         .map_err(|err| RunError::io(host_root.clone(), err))?;
-    write_workflow(&dir, &prompt)?;
+    let dir = std::fs::canonicalize(&dir).map_err(|err| RunError::io(dir.clone(), err))?;
+    if let Err(err) = write_workflow(&dir, &prompt) {
+        return Err(RunFailure::with_output(
+            err,
+            RunOutput {
+                dir: dir.clone(),
+                files: Vec::new(),
+            },
+        ));
+    }
 
     let submitted = match phase(
         deadline,
@@ -167,7 +106,13 @@ pub(crate) async fn execute(
         Ok(submitted) => submitted,
         Err(err) => {
             tracing::warn!(dir = %dir.display(), error = %err, "submit failed");
-            return Err(err);
+            return Err(RunFailure::with_output(
+                err,
+                RunOutput {
+                    dir: dir.clone(),
+                    files: Vec::new(),
+                },
+            ));
         }
     };
     tracing::info!(
@@ -178,14 +123,26 @@ pub(crate) async fn execute(
         "submitted prompt"
     );
 
-    let entry = poll(
+    let entry = match poll(
         client,
         &submitted.prompt_id,
         deadline,
         timeout,
         poll_interval,
     )
-    .await?;
+    .await
+    {
+        Ok(entry) => entry,
+        Err(err) => {
+            return Err(RunFailure::with_output(
+                err.into(),
+                RunOutput {
+                    dir: dir.clone(),
+                    files: Vec::new(),
+                },
+            ));
+        }
+    };
 
     let remote = comfy::collect_files(&entry.outputs);
     tracing::info!(
@@ -194,16 +151,28 @@ pub(crate) async fn execute(
         "execution finished"
     );
 
-    let written =
-        download::download_files(client, &remote, &dir, deadline, timeout, messages).await?;
+    let files =
+        match download::download_files(client, &remote, &dir, deadline, timeout, messages).await {
+            Ok(files) => files,
+            Err(failure) => {
+                return Err(RunFailure::with_output(
+                    failure.error,
+                    RunOutput {
+                        dir: dir.clone(),
+                        files: failure.files,
+                    },
+                ));
+            }
+        };
+    let written = files.iter().filter(|file| file.error.is_none()).count();
     tracing::info!(
         dir = %dir.display(),
-        written = written,
+        written,
+        total = files.len(),
         "run directory ready"
     );
 
-    let dir = std::fs::canonicalize(&dir).map_err(|err| RunError::io(dir.clone(), err))?;
-    Ok(dir)
+    Ok(RunOutput { dir, files })
 }
 
 async fn poll(

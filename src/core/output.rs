@@ -1,124 +1,142 @@
-//! One run, one directory:
-//! a directory is the only shape that answers "what did this run produce",
-//! and the server names it, so the artifacts land somewhere predictable.
-//! The stamp is a hand-rolled UTC civil date:
-//! the machine's timezone must not change the layout,
-//! and a nix-built binary should not carry a time dependency.
+//! MCP results carry both text and structured content:
+//! legacy clients read only the text block,
+//! while newer clients can read `structuredContent`.
+//! Keeping both paths here makes the fallback explicit and keeps it in sync.
 
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use rmcp::model::{CallToolResult, ContentBlock, Tool};
+use rmcp::schemars;
+use rmcp::schemars::JsonSchema;
+use serde::Serialize;
+use serde_json::Value as Json;
 
-fn utc_stamp(now: SystemTime) -> String {
-    let secs = now
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let days = (secs / 86_400) as i64;
-    let rem = secs % 86_400;
-    let (year, month, day) = civil_from_days(days);
-    format!(
-        "{year:04}{month:02}{day:02}-{:02}{:02}{:02}",
-        rem / 3600,
-        (rem % 3600) / 60,
-        rem % 60
-    )
+use crate::core::result::{OutputFile, RunOutput};
+
+pub(crate) fn text(body: impl Into<String>) -> CallToolResult {
+    CallToolResult::success(vec![ContentBlock::text(body.into())])
 }
 
-// Howard Hinnant's public-domain algorithm; the constants are the published ones.
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64; // [0, 146096]
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365; // [0, 399]
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
-    let mp = (5 * doy + 2) / 153; // [0, 11]
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (if m <= 2 { y + 1 } else { y }, m, d)
+pub(crate) fn fail(body: impl Into<String>) -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(body.into())])
 }
 
-pub(super) fn create_run_dir(root: &Path, name: &str, now: SystemTime) -> io::Result<PathBuf> {
-    let base = root.join(name);
-    fs::create_dir_all(&base)?;
-    let stamp = utc_stamp(now);
-    for attempt in 1..=10_000u32 {
-        let dir = if attempt == 1 {
-            base.join(&stamp)
-        } else {
-            base.join(format!("{stamp}-{attempt}"))
-        };
-        match fs::create_dir(&dir) {
-            Ok(()) => return Ok(dir),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
-        }
+pub(crate) fn run_success(output: &RunOutput) -> CallToolResult {
+    with_structured(text(output.dir.display().to_string()), output)
+}
+
+pub(crate) fn run_failure(
+    message: impl Into<String>,
+    output: Option<&RunOutput>,
+) -> CallToolResult {
+    let result = fail(message);
+    match output {
+        Some(output) => with_structured(result, output),
+        None => result,
     }
-    Err(io::Error::other(
-        "too many run directories within one second",
-    ))
 }
 
-/// Fixed by index so a failed download can remove and retry one slot
-/// without rescanning the directory or touching other outputs.
-pub(super) fn slot_path(dir: &Path, index: usize, ext: &str) -> PathBuf {
-    let ext = ext.trim_start_matches('.');
-    let ext = if ext.is_empty() { "bin" } else { ext };
-    dir.join(format!("{index}.{ext}"))
+pub(crate) fn with_run_output_schema(tool: Tool) -> Tool {
+    tool.with_output_schema::<RunOutputSchema>()
 }
 
-pub(super) fn extension_of(filename: &str) -> String {
-    Path::new(filename)
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.to_ascii_lowercase())
-        .filter(|e| !e.is_empty())
-        .unwrap_or_else(|| "png".to_string())
+// Schema-only mirrors: the derive reads the field names, runtime code never constructs them.
+#[allow(dead_code)]
+#[derive(JsonSchema)]
+struct RunOutputSchema {
+    output_dir: String,
+    files: Vec<RunFileSchema>,
+}
+
+#[allow(dead_code)]
+#[derive(JsonSchema)]
+struct RunFileSchema {
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+struct StructuredRun<'a> {
+    output_dir: String,
+    files: &'a [OutputFile],
+}
+
+fn with_structured(mut result: CallToolResult, output: &RunOutput) -> CallToolResult {
+    result.structured_content = Some(structured(output));
+    result
+}
+
+fn structured(output: &RunOutput) -> Json {
+    serde_json::to_value(StructuredRun {
+        output_dir: output.dir.display().to_string(),
+        files: &output.files,
+    })
+    .expect("run output is serializable")
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
-    use std::time::Duration;
 
-    fn at(secs: u64) -> SystemTime {
-        UNIX_EPOCH + Duration::from_secs(secs)
+    fn output() -> RunOutput {
+        RunOutput {
+            dir: PathBuf::from("/tmp/out"),
+            files: vec![
+                OutputFile {
+                    name: "0.png".to_string(),
+                    error: None,
+                },
+                OutputFile {
+                    name: "1.png".to_string(),
+                    error: Some("download failed".to_string()),
+                },
+            ],
+        }
     }
 
     #[test]
-    fn stamp_is_utc() {
-        // 2026-10-23T14:23:31Z
-        assert_eq!(utc_stamp(at(1_792_765_411)), "20261023-142331");
-        assert_eq!(utc_stamp(at(0)), "19700101-000000");
-        // leap day, February 29
-        assert_eq!(utc_stamp(at(1_709_164_800)), "20240229-000000");
+    fn run_success_keeps_text_and_adds_structured_content() {
+        let result = run_success(&output());
+        let value = serde_json::to_value(result).unwrap();
+
+        assert_eq!(value["content"][0]["text"], "/tmp/out");
+        assert_eq!(value["isError"], false);
+        assert_eq!(
+            value["structuredContent"],
+            serde_json::json!({
+                "output_dir": "/tmp/out",
+                "files": [
+                    { "name": "0.png" },
+                    { "name": "1.png", "error": "download failed" }
+                ]
+            })
+        );
     }
 
     #[test]
-    fn run_dir_collides_by_suffix() {
-        let root = tempfile::tempdir().unwrap();
-        let now = at(1_792_765_411);
-        let a = create_run_dir(root.path(), "sdxl", now).unwrap();
-        let b = create_run_dir(root.path(), "sdxl", now).unwrap();
-        assert!(a.ends_with("20261023-142331"));
-        assert!(b.ends_with("20261023-142331-2"));
-        assert_ne!(a, b);
+    fn run_failure_without_output_has_only_text() {
+        let result = run_failure("boom", None);
+        let value = serde_json::to_value(result).unwrap();
+
+        assert_eq!(value["content"][0]["text"], "boom");
+        assert_eq!(value["isError"], true);
+        assert!(value.get("structuredContent").is_none());
     }
 
     #[test]
-    fn slot_path_is_index_dot_extension() {
-        let dir = Path::new("/tmp/run");
-        assert_eq!(slot_path(dir, 0, "png"), dir.join("0.png"));
-        assert_eq!(slot_path(dir, 12, ".mp4"), dir.join("12.mp4"));
-        assert_eq!(slot_path(dir, 3, ""), dir.join("3.bin"));
-    }
+    fn run_failure_with_output_keeps_text_and_structured_content() {
+        let result = run_failure("boom", Some(&output()));
+        let value = serde_json::to_value(result).unwrap();
 
-    #[test]
-    fn extension_from_filename() {
-        assert_eq!(extension_of("ComfyUI_00001_.PNG"), "png");
-        assert_eq!(extension_of("clip.mp4"), "mp4");
-        assert_eq!(extension_of("no-extension"), "png");
+        assert_eq!(value["content"][0]["text"], "boom");
+        assert_eq!(value["isError"], true);
+        assert_eq!(
+            value["structuredContent"]["files"],
+            serde_json::json!([
+                { "name": "0.png" },
+                { "name": "1.png", "error": "download failed" }
+            ])
+        );
     }
 }

@@ -9,8 +9,7 @@ use crate::core::comfy::Client;
 use crate::core::file;
 use crate::core::messages::{Messages, fill};
 use crate::core::overrides::FileSlot;
-
-use super::RunError;
+use crate::core::result::RunError;
 
 // comfyui serializes its own queue,
 // four uploads in flight is enough to hide latency,
