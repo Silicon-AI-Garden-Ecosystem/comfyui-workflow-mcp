@@ -5,8 +5,8 @@
 //! the machine's timezone must not change the layout,
 //! and a nix-built binary should not carry a time dependency.
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -40,7 +40,7 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-pub(crate) fn create_run_dir(root: &Path, name: &str, now: SystemTime) -> io::Result<PathBuf> {
+pub(super) fn create_run_dir(root: &Path, name: &str, now: SystemTime) -> io::Result<PathBuf> {
     let base = root.join(name);
     fs::create_dir_all(&base)?;
     let stamp = utc_stamp(now);
@@ -61,28 +61,15 @@ pub(crate) fn create_run_dir(root: &Path, name: &str, now: SystemTime) -> io::Re
     ))
 }
 
-/// `create_new`, never overwrite: a collision must not destroy an earlier run.
-pub(crate) fn write_slot(dir: &Path, index: usize, ext: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+/// Fixed by index so a failed download can remove and retry one slot
+/// without rescanning the directory or touching other outputs.
+pub(super) fn slot_path(dir: &Path, index: usize, ext: &str) -> PathBuf {
     let ext = ext.trim_start_matches('.');
     let ext = if ext.is_empty() { "bin" } else { ext };
-    for i in index..index + 10_000 {
-        let file = dir.join(format!("{i}.{ext}"));
-        match OpenOptions::new().write(true).create_new(true).open(&file) {
-            Ok(mut handle) => {
-                handle.write_all(bytes)?;
-                return Ok(file);
-            }
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
-        }
-    }
-    Err(io::Error::other(format!(
-        "too many files in {}",
-        dir.display()
-    )))
+    dir.join(format!("{index}.{ext}"))
 }
 
-pub(crate) fn extension_of(filename: &str) -> String {
+pub(super) fn extension_of(filename: &str) -> String {
     Path::new(filename)
         .extension()
         .and_then(|e| e.to_str())
@@ -121,14 +108,11 @@ mod tests {
     }
 
     #[test]
-    fn write_slot_never_overwrites() {
-        let root = tempfile::tempdir().unwrap();
-        let dir = create_run_dir(root.path(), "w", at(0)).unwrap();
-        let a = write_slot(&dir, 0, "png", b"one").unwrap();
-        let b = write_slot(&dir, 0, "png", b"two").unwrap();
-        assert_eq!(a.file_name().unwrap(), "0.png");
-        assert_eq!(b.file_name().unwrap(), "1.png");
-        assert_eq!(fs::read(&a).unwrap(), b"one");
+    fn slot_path_is_index_dot_extension() {
+        let dir = Path::new("/tmp/run");
+        assert_eq!(slot_path(dir, 0, "png"), dir.join("0.png"));
+        assert_eq!(slot_path(dir, 12, ".mp4"), dir.join("12.mp4"));
+        assert_eq!(slot_path(dir, 3, ""), dir.join("3.bin"));
     }
 
     #[test]

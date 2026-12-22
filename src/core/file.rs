@@ -16,7 +16,7 @@ const NAME_BYTES: usize = 16;
 /// Resolves the caller's path and hashes the file:
 /// the name is what the workflow JSON has to hold,
 /// the path is what still has to be uploaded.
-pub(crate) fn locate(raw: &str) -> Result<(PathBuf, String), FileError> {
+pub(super) fn locate(raw: &str) -> Result<(PathBuf, String), FileError> {
     locate_in(raw, &home::dir())
 }
 

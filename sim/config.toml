@@ -81,6 +81,7 @@ stage_submit = "submitting the prompt"
 stage_download = "downloading files"
 missing_field = "the workflow JSON has no field at {pointer}"
 io = "{path}: {detail}"
+download_failed = "download failed for {name} (expected output: {path}); no output file kept: {detail}"
 missing_upload_name = "the upload of {name} returned no name"
 multiple_separator = "\n"
 

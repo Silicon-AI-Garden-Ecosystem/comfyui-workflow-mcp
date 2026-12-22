@@ -1,9 +1,12 @@
 pub(crate) mod comfy;
 pub(crate) mod error;
 pub(crate) mod execution;
-pub(crate) mod file;
+mod file;
 pub(crate) mod home;
 pub(crate) mod logging;
 pub(crate) mod messages;
-pub(crate) mod output;
-pub(crate) mod overrides;
+mod output;
+mod overrides;
+mod retry;
+#[cfg(test)]
+mod test_support;

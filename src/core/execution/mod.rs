@@ -18,6 +18,7 @@ use crate::core::messages::{Messages, builtin, fill};
 use crate::core::output;
 use crate::core::overrides;
 
+mod download;
 mod upload;
 
 #[cfg(test)]
@@ -118,13 +119,24 @@ pub(crate) async fn execute(
 
     // Uploads run before the run directory exists:
     // a missing or unreadable local file must not leave an empty directory behind.
-    let names = phase(
+    let names = match phase(
         deadline,
         timeout,
         &messages.run.stage_upload,
-        upload::upload_files(client, &files, messages),
+        upload::upload_files(client, &files, deadline, messages),
     )
-    .await?;
+    .await
+    {
+        Ok(names) => names,
+        Err(err @ RunError::Timeout { .. }) => return Err(err),
+        Err(_) if Instant::now() >= deadline => {
+            return Err(RunError::Timeout {
+                stage: messages.run.stage_upload.clone(),
+                seconds: timeout.as_secs(),
+            });
+        }
+        Err(err) => return Err(err),
+    };
     overrides::apply_files(&mut prompt, &names).map_err(RunError::MissingField)?;
 
     // Unique within one process only, so a nanosecond timestamp replaces a uuid.
@@ -182,8 +194,8 @@ pub(crate) async fn execute(
         "execution finished"
     );
 
-    let payloads = download_files(client, &remote, deadline, timeout, messages).await?;
-    let written = write_files(&dir, payloads).map_err(|err| RunError::io(dir.clone(), err))?;
+    let written =
+        download::download_files(client, &remote, &dir, deadline, timeout, messages).await?;
     tracing::info!(
         dir = %dir.display(),
         written = written,
@@ -192,34 +204,6 @@ pub(crate) async fn execute(
 
     let dir = std::fs::canonicalize(&dir).map_err(|err| RunError::io(dir.clone(), err))?;
     Ok(dir)
-}
-
-async fn download_files(
-    client: &Client,
-    remote: &[comfy::RemoteFile],
-    deadline: Instant,
-    timeout: Duration,
-    messages: &Messages,
-) -> Result<Vec<(String, Vec<u8>)>, RunError> {
-    let mut payloads = Vec::with_capacity(remote.len());
-    for file in remote {
-        let bytes = phase(
-            deadline,
-            timeout,
-            &messages.run.stage_download,
-            client.download(file),
-        )
-        .await?;
-        tracing::info!(
-            filename = %file.filename,
-            subfolder = %file.subfolder,
-            kind = file.kind.as_str(),
-            bytes = bytes.len(),
-            "downloaded file"
-        );
-        payloads.push((file.filename.clone(), bytes));
-    }
-    Ok(payloads)
 }
 
 async fn poll(
@@ -233,7 +217,19 @@ async fn poll(
 
     loop {
         attempt += 1;
-        if let Some(entry) = client.history(prompt_id).await? {
+        let history = match client.history(prompt_id, deadline).await {
+            Ok(history) => history,
+            Err(err) => {
+                if Instant::now() >= deadline {
+                    return Err(ComfyError::Timeout {
+                        prompt_id: prompt_id.to_string(),
+                        seconds: timeout.as_secs(),
+                    });
+                }
+                return Err(err);
+            }
+        };
+        if let Some(entry) = history {
             let has_outputs = entry
                 .outputs
                 .as_object()
@@ -298,14 +294,4 @@ fn write_workflow(dir: &Path, prompt: &Json) -> Result<(), RunError> {
     let path = dir.join("workflow.json");
     let bytes = serde_json::to_vec_pretty(prompt).map_err(|err| RunError::io(path.clone(), err))?;
     std::fs::write(&path, bytes).map_err(|err| RunError::io(path, err))
-}
-
-fn write_files(dir: &Path, files: Vec<(String, Vec<u8>)>) -> std::io::Result<usize> {
-    let count = files.len();
-    for (index, (filename, bytes)) in files.into_iter().enumerate() {
-        let ext = output::extension_of(&filename);
-        // `create_new`: a collision must not silently overwrite an earlier run.
-        output::write_slot(dir, index, &ext, &bytes)?;
-    }
-    Ok(count)
 }

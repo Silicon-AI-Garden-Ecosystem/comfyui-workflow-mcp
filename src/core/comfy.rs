@@ -3,9 +3,13 @@
 //! and its error bodies are forwarded unchanged (measured, see `docs/probe.md`).
 //! The address comes from `env.toml`, never from the tool arguments.
 
+use std::time::Instant;
+
+use bytes::Bytes;
 use serde_json::Value as Json;
 
 use crate::core::error::{ComfyError, Stage, preview_body};
+use crate::core::retry::with_retry;
 
 #[derive(Clone)]
 pub(crate) struct Client {
@@ -14,25 +18,25 @@ pub(crate) struct Client {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct SubmitOk {
-    pub(crate) prompt_id: String,
+pub(super) struct SubmitOk {
+    pub(super) prompt_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct HistoryEntry {
-    pub(crate) outputs: Json,
-    pub(crate) status: Status,
+pub(super) struct HistoryEntry {
+    pub(super) outputs: Json,
+    pub(super) status: Status,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Status {
-    pub(crate) status_str: String,
-    pub(crate) completed: bool,
-    pub(crate) messages: Vec<Json>,
+pub(super) struct Status {
+    pub(super) status_str: String,
+    pub(super) completed: bool,
+    pub(super) messages: Vec<Json>,
 }
 
 impl Status {
-    pub(crate) fn execution_error(&self) -> Option<String> {
+    pub(super) fn execution_error(&self) -> Option<String> {
         self.messages.iter().find_map(|msg| {
             let pair = msg.as_array()?;
             if pair.first()?.as_str()? != "execution_error" {
@@ -47,13 +51,13 @@ impl Status {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RemoteKind {
+pub(super) enum RemoteKind {
     Output,
     Temp,
 }
 
 impl RemoteKind {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Output => "output",
             Self::Temp => "temp",
@@ -62,10 +66,27 @@ impl RemoteKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RemoteFile {
-    pub(crate) filename: String,
-    pub(crate) subfolder: String,
-    pub(crate) kind: RemoteKind,
+pub(super) struct RemoteFile {
+    pub(super) filename: String,
+    pub(super) subfolder: String,
+    pub(super) kind: RemoteKind,
+}
+
+pub(super) struct DownloadResponse {
+    response: reqwest::Response,
+    url: String,
+}
+
+impl DownloadResponse {
+    pub(super) async fn chunk(&mut self) -> Result<Option<Bytes>, ComfyError> {
+        self.response
+            .chunk()
+            .await
+            .map_err(|err| ComfyError::Transport {
+                url: self.url.clone(),
+                detail: error_chain(&err),
+            })
+    }
 }
 
 impl Client {
@@ -119,7 +140,18 @@ impl Client {
     /// `HEAD` answers 200/404 with no body (measured),
     /// so a file that ComfyUI already holds costs one round trip and zero bytes,
     /// anything else means a proxy is in the way.
-    pub(crate) async fn has_input(&self, name: &str) -> Result<bool, ComfyError> {
+    pub(super) async fn has_input(
+        &self,
+        name: &str,
+        deadline: Instant,
+    ) -> Result<bool, ComfyError> {
+        with_retry(deadline, ComfyError::retryable, || {
+            self.has_input_once(name)
+        })
+        .await
+    }
+
+    async fn has_input_once(&self, name: &str) -> Result<bool, ComfyError> {
         let request = self
             .http
             .head(self.url("/view"))
@@ -144,17 +176,26 @@ impl Client {
     /// the `filename` form field is ignored (measured).
     /// `overwrite` keeps uploads idempotent,
     /// and the returned name is still authoritative: ComfyUI suffixes on a collision.
-    pub(crate) async fn upload_input(
+    pub(super) async fn upload_input(
         &self,
         name: &str,
-        bytes: Vec<u8>,
+        bytes: Bytes,
+        deadline: Instant,
     ) -> Result<String, ComfyError> {
+        with_retry(deadline, ComfyError::retryable, || {
+            self.upload_input_once(name, bytes.clone())
+        })
+        .await
+    }
+
+    async fn upload_input_once(&self, name: &str, bytes: Bytes) -> Result<String, ComfyError> {
         let form = reqwest::multipart::Form::new()
             .text("type", "input")
             .text("overwrite", "true")
             .part(
                 "image",
-                reqwest::multipart::Part::bytes(bytes).file_name(name.to_string()),
+                reqwest::multipart::Part::stream(reqwest::Body::from(bytes))
+                    .file_name(name.to_string()),
             );
 
         let request = self.http.post(self.url("/upload/image")).multipart(form);
@@ -186,7 +227,7 @@ impl Client {
     /// A 200 alone is not success:
     /// the measured rule is HTTP 200 *and* empty `node_errors`,
     /// a validation failure is a 400 whose body is forwarded unchanged.
-    pub(crate) async fn submit(
+    pub(super) async fn submit(
         &self,
         prompt: &Json,
         client_id: &str,
@@ -230,10 +271,18 @@ impl Client {
     }
 
     /// An empty object means "still running", not an error.
-    pub(crate) async fn history(
+    pub(super) async fn history(
         &self,
         prompt_id: &str,
+        deadline: Instant,
     ) -> Result<Option<HistoryEntry>, ComfyError> {
+        with_retry(deadline, ComfyError::retryable, || {
+            self.history_once(prompt_id)
+        })
+        .await
+    }
+
+    async fn history_once(&self, prompt_id: &str) -> Result<Option<HistoryEntry>, ComfyError> {
         // The id must be in the path: without it ComfyUI returns the whole history.
         let request = self.http.get(self.url(&format!("/history/{prompt_id}")));
         let response = self.send(request).await?;
@@ -277,7 +326,10 @@ impl Client {
         }))
     }
 
-    pub(crate) async fn download(&self, file: &RemoteFile) -> Result<Vec<u8>, ComfyError> {
+    pub(super) async fn download_response(
+        &self,
+        file: &RemoteFile,
+    ) -> Result<DownloadResponse, ComfyError> {
         // Real ComfyUI file names contain non-ASCII characters,
         // and a raw query would 400 the request line, `.query()` percent-encodes them.
         let request = self.http.get(self.url("/view")).query(&[
@@ -295,11 +347,10 @@ impl Client {
             });
         }
         if status == 200 {
-            return response
-                .bytes()
-                .await
-                .map(|bytes| bytes.to_vec())
-                .map_err(|err| self.transport(err));
+            return Ok(DownloadResponse {
+                response,
+                url: self.base.clone(),
+            });
         }
 
         let body = self.text(response).await?;
@@ -364,7 +415,7 @@ fn pretty(value: &Json) -> String {
 /// `outputs` mixes images, dims and text,
 /// only objects with a `filename` are downloadable,
 /// and `type=output` wins over `temp` so no image is fetched twice.
-pub(crate) fn collect_files(outputs: &Json) -> Vec<RemoteFile> {
+pub(super) fn collect_files(outputs: &Json) -> Vec<RemoteFile> {
     let mut found = Vec::new();
 
     let Some(nodes) = outputs.as_object() else {
@@ -492,5 +543,81 @@ mod tests {
         assert!(is_https("HTTPS://example.com"));
         assert!(!is_https("http://example.com"));
         assert!(!is_https("éééaé"));
+    }
+
+    #[test]
+    fn only_transient_failures_are_retryable() {
+        assert!(
+            ComfyError::Transport {
+                url: "http://127.0.0.1".to_string(),
+                detail: "reset".to_string(),
+            }
+            .retryable()
+        );
+        for status in [408, 429, 500, 503] {
+            assert!(
+                ComfyError::HttpStatus {
+                    stage: Stage::Execution,
+                    status,
+                    body: String::new(),
+                }
+                .retryable()
+            );
+        }
+        for status in [200, 400, 404] {
+            assert!(
+                !ComfyError::HttpStatus {
+                    stage: Stage::Execution,
+                    status,
+                    body: String::new(),
+                }
+                .retryable()
+            );
+        }
+        assert!(
+            !ComfyError::MissingFile {
+                filename: "a.png".to_string(),
+            }
+            .retryable()
+        );
+        assert!(
+            !ComfyError::Raw {
+                stage: Stage::Submit,
+                detail: "bad".to_string(),
+            }
+            .retryable()
+        );
+        assert!(
+            !ComfyError::Timeout {
+                prompt_id: "p".to_string(),
+                seconds: 1,
+            }
+            .retryable()
+        );
+    }
+
+    #[tokio::test]
+    async fn client_retries_a_5xx_response() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::Duration;
+
+        use crate::core::test_support;
+
+        let requests = AtomicUsize::new(0);
+        let (addr, server) = test_support::spawn_server(2, move |_request| {
+            let index = requests.fetch_add(1, Ordering::SeqCst);
+            if index == 0 {
+                test_support::response("500 Internal Server Error", b"fail")
+            } else {
+                test_support::response("200 OK", b"")
+            }
+        });
+        let client = Client::new(&format!("http://{addr}")).unwrap();
+        let ok = client
+            .has_input("a.png", Instant::now() + Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert!(ok);
+        server.join().unwrap();
     }
 }

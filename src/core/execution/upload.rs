@@ -1,6 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
+use bytes::Bytes;
 use tokio::task::JoinSet;
 
 use crate::core::comfy::Client;
@@ -29,25 +31,13 @@ struct LocatedFile {
 pub(super) async fn upload_files(
     client: &Client,
     files: &[FileSlot],
+    deadline: Instant,
     messages: &Messages,
 ) -> Result<Vec<(String, String)>, RunError> {
-    let mut located = Vec::with_capacity(files.len());
-    let mut failures = Vec::new();
-    for slot in files {
-        match file::locate(&slot.path) {
-            Ok((path, name)) => located.push(LocatedFile {
-                pointer: slot.pointer.clone(),
-                path,
-                name,
-            }),
-            Err(err) => failures.push(err.render(messages)),
-        }
-    }
-    if !failures.is_empty() {
-        return Err(RunError::Multiple(failures));
-    }
+    let located = locate_files(files, messages).await?;
 
     let mut uploaded = Vec::new();
+    let mut failures = Vec::new();
     for window in unique_files(&located).chunks(UPLOAD_CONCURRENCY) {
         let mut tasks = JoinSet::new();
         for (name, path) in window {
@@ -55,7 +45,8 @@ pub(super) async fn upload_files(
             let name = name.clone();
             let path = path.clone();
             let messages = messages.clone();
-            tasks.spawn(async move { upload_one(&client, &path, &name, &messages).await });
+            tasks
+                .spawn(async move { upload_one(&client, &path, &name, deadline, &messages).await });
         }
         while let Some(joined) = tasks.join_next().await {
             match joined {
@@ -74,6 +65,62 @@ pub(super) async fn upload_files(
     failures.extend(missing);
     if failures.is_empty() {
         Ok(named)
+    } else {
+        Err(RunError::Multiple(failures))
+    }
+}
+
+async fn locate_files(
+    files: &[FileSlot],
+    messages: &Messages,
+) -> Result<Vec<LocatedFile>, RunError> {
+    // Identical paths are hashed once; different paths with identical bytes
+    // still converge by content hash after hashing.
+    let mut unique_paths: Vec<String> = Vec::new();
+    let mut path_indices: HashMap<String, usize> = HashMap::new();
+    let mut slot_paths = Vec::with_capacity(files.len());
+    for slot in files {
+        let index = match path_indices.get(&slot.path) {
+            Some(&index) => index,
+            None => {
+                let index = unique_paths.len();
+                path_indices.insert(slot.path.clone(), index);
+                unique_paths.push(slot.path.clone());
+                index
+            }
+        };
+        slot_paths.push(index);
+    }
+
+    let mut handles = Vec::with_capacity(unique_paths.len());
+    for raw in unique_paths {
+        handles.push(tokio::task::spawn_blocking(move || file::locate(&raw)));
+    }
+
+    let mut located_by_path = Vec::with_capacity(handles.len());
+    for handle in handles {
+        located_by_path.push(match handle.await {
+            Ok(Ok((path, name))) => Ok((path, name)),
+            Ok(Err(err)) => Err(err.render(messages)),
+            Err(err) => Err(err.to_string()),
+        });
+    }
+
+    let mut located = Vec::with_capacity(files.len());
+    let mut failures = Vec::new();
+    for (slot, index) in files.iter().zip(slot_paths) {
+        match &located_by_path[index] {
+            Ok((path, name)) => located.push(LocatedFile {
+                pointer: slot.pointer.clone(),
+                path: path.clone(),
+                name: name.clone(),
+            }),
+            Err(err) => failures.push(err.clone()),
+        }
+    }
+
+    if failures.is_empty() {
+        Ok(located)
     } else {
         Err(RunError::Multiple(failures))
     }
@@ -101,9 +148,10 @@ fn attach_names(
 }
 
 fn unique_files(located: &[LocatedFile]) -> Vec<(String, PathBuf)> {
+    let mut seen = HashSet::new();
     let mut unique: Vec<(String, PathBuf)> = Vec::with_capacity(located.len());
     for file in located {
-        if !unique.iter().any(|(known, _)| known == &file.name) {
+        if seen.insert(file.name.as_str()) {
             unique.push((file.name.clone(), file.path.clone()));
         }
     }
@@ -114,17 +162,18 @@ async fn upload_one(
     client: &Client,
     path: &Path,
     name: &str,
+    deadline: Instant,
     messages: &Messages,
 ) -> Result<(String, String), String> {
     if client
-        .has_input(name)
+        .has_input(name, deadline)
         .await
         .map_err(|err| err.render(messages))?
     {
         return Ok((name.to_string(), name.to_string()));
     }
 
-    let bytes = std::fs::read(path).map_err(|err| {
+    let bytes = tokio::fs::read(path).await.map_err(|err| {
         fill(
             &messages.files.read,
             &[
@@ -134,7 +183,7 @@ async fn upload_one(
         )
     })?;
     let stored = client
-        .upload_input(name, bytes)
+        .upload_input(name, Bytes::from(bytes), deadline)
         .await
         .map_err(|err| err.render(messages))?;
     Ok((name.to_string(), stored))

@@ -194,6 +194,14 @@ pub(crate) enum ComfyError {
 }
 
 impl ComfyError {
+    pub(super) fn retryable(&self) -> bool {
+        match self {
+            Self::Transport { .. } => true,
+            Self::HttpStatus { status, .. } => *status == 408 || *status == 429 || *status >= 500,
+            Self::Timeout { .. } | Self::Raw { .. } | Self::MissingFile { .. } => false,
+        }
+    }
+
     pub(crate) fn render(&self, messages: &Messages) -> String {
         let comfy = &messages.comfy;
         match self {

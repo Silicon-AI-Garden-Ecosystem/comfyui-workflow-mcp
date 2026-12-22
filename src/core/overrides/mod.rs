@@ -13,21 +13,21 @@ use crate::core::error::ParamError;
 /// A file parameter whose value is still a local path:
 /// the name on ComfyUI's side only exists after the file is hashed and uploaded.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct FileSlot {
-    pub(crate) pointer: String,
-    pub(crate) path: String,
+pub(super) struct FileSlot {
+    pub(super) pointer: String,
+    pub(super) path: String,
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct Resolved {
-    pub(crate) json: Json,
-    pub(crate) files: Vec<FileSlot>,
+pub(super) struct Resolved {
+    pub(super) json: Json,
+    pub(super) files: Vec<FileSlot>,
 }
 
 /// Writes the names the server returned into the JSON.
 /// A pointer that no longer resolves means the file changed after it was loaded:
 /// rejecting the run is better than submitting a prompt that still holds a local path.
-pub(crate) fn apply_files(json: &mut Json, named: &[(String, String)]) -> Result<(), String> {
+pub(super) fn apply_files(json: &mut Json, named: &[(String, String)]) -> Result<(), String> {
     for (pointer, name) in named {
         match json.pointer_mut(pointer) {
             Some(slot) => *slot = Json::String(name.clone()),
@@ -41,7 +41,7 @@ pub(crate) fn apply_files(json: &mut Json, named: &[(String, String)]) -> Result
 /// a `default` makes a parameter optional, no `default` makes it required.
 /// A third one (keep whatever the JSON holds),
 /// would make the result depend on whether the caller happened to pass a value.
-pub(crate) fn resolve(
+pub(super) fn resolve(
     manifest: &Manifest,
     json: &Json,
     params: Option<&Map<String, Json>>,
@@ -330,7 +330,7 @@ fn sample(name: &str, param: &Param, rng: &mut dyn FnMut() -> u64) -> Result<Jso
 /// The bytes come from `/dev/urandom`,
 /// if it cannot be opened the clock is used instead,
 /// because degraded randomness beats failing the whole run.
-pub(crate) fn os_rng() -> impl FnMut() -> u64 {
+pub(super) fn os_rng() -> impl FnMut() -> u64 {
     use std::io::Read;
 
     move || {

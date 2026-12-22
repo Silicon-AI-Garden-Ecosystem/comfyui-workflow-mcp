@@ -12,6 +12,7 @@ path = "src/main.rs"
 # aws-lc-rs is already in the tree as rustls's crypto backend,
 # so this adds no build step; a separate hashing crate would.
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
+bytes = "1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "multipart", "query", "rustls-no-provider"] }
 # MCP protocol.
 # rmcp's `server` feature already turns on `schemars`, and rmcp 3.7 pins schemars ^1:
@@ -25,7 +26,7 @@ serde = { version = "1", features = ["derive"] }
 # Never enable preserve_order:
 # parameter overrides rely on the stable order of BTreeMap.
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+tokio = { version = "1", features = ["fs", "io-util", "rt-multi-thread", "time"] }
 # `display` is off: we parse and merge TOML, we never format it.
 toml = { version = "1", default-features = false, features = ["std", "serde", "parse"] }
 tracing = "0.1"
