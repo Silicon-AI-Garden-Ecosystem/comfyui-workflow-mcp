@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use serde_json::Value as Json;
 
 use crate::config::Host;
+use crate::config::error::LoadError;
 use crate::config::manifest::Manifest;
 use crate::config::validate_name;
-use crate::core::error::LoadError;
 
 use super::Workflow;
 

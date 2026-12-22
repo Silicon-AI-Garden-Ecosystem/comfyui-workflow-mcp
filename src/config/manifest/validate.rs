@@ -3,7 +3,7 @@ use std::path::Path;
 use serde_json::Value as Json;
 
 use super::*;
-use crate::core::error::LoadError;
+use crate::config::error::LoadError;
 
 impl Manifest {
     /// Every problem is collected so one round reports them all;

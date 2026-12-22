@@ -7,7 +7,7 @@ use serde::Deserialize;
 use toml::Value;
 
 use super::builtin::CONFIG_TOML;
-use crate::core::messages::Messages;
+use super::messages::Messages;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]

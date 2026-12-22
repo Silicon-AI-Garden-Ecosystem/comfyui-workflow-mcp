@@ -4,10 +4,10 @@ use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 use tokio::task::JoinSet;
 
+use crate::config::{Messages, fill};
 use crate::core::comfy::{self, Client};
-use crate::core::error::ComfyError;
-use crate::core::messages::{Messages, fill};
-use crate::core::result::{OutputFile, RunError, extension_of, slot_path};
+use crate::core::error::{ComfyError, RunError};
+use crate::core::result::{OutputFile, extension_of, slot_path};
 use crate::core::retry::with_retry;
 
 // Four downloads in flight hide network latency without flooding a local ComfyUI.
@@ -293,8 +293,8 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::config::builtin;
     use crate::core::comfy::{RemoteFile, RemoteKind};
-    use crate::core::messages::builtin;
     use crate::core::test_support;
 
     fn remote(filename: &str) -> RemoteFile {

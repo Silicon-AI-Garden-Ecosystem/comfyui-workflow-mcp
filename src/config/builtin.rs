@@ -3,8 +3,8 @@
 
 use std::sync::OnceLock;
 
+use super::messages::Messages;
 use super::setting::{Descriptions, Setting};
-use crate::core::messages::Messages;
 
 pub(super) const CONFIG_TOML: &str = include_str!("../../sim/config.toml");
 pub(super) const ENV_TOML: &str = include_str!("../../sim/env.toml");

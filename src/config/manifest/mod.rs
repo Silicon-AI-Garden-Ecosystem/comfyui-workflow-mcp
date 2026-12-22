@@ -170,7 +170,7 @@ mod test_support {
     use serde_json::{Value as Json, json};
 
     use super::Manifest;
-    use crate::core::error::LoadError;
+    use crate::config::error::LoadError;
 
     pub(super) const PATH: &str = "workflow.toml";
 

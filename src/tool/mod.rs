@@ -17,8 +17,7 @@ use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt, tool_handler, transport::stdio};
 use serde_json::Value as Json;
 
-use crate::config::{self, Workflows};
-use crate::core::messages::{Messages, fill};
+use crate::config::{self, Messages, Workflows, fill};
 
 pub(crate) async fn serve() -> ExitCode {
     let server = Server;

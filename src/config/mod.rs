@@ -4,7 +4,9 @@
 mod builtin;
 mod default_args;
 mod env;
+mod error;
 pub(crate) mod manifest;
+mod messages;
 mod setting;
 mod workflow;
 
@@ -12,6 +14,7 @@ pub(crate) use builtin::{descriptions as builtin_descriptions, messages as built
 pub(crate) use default_args::DefaultArgs;
 pub(crate) use env::Host;
 pub(crate) use manifest::{Param, ParamType};
+pub(crate) use messages::{Messages, builtin, fill};
 pub(crate) use setting::{Descriptions, LogLevel, Setting};
 pub(crate) use workflow::{Workflow, Workflows};
 

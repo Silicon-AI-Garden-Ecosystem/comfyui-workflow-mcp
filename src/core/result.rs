@@ -6,7 +6,6 @@
 //! the machine's timezone must not change the layout,
 //! and a nix-built binary should not carry a time dependency.
 
-use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -14,78 +13,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
-use crate::core::error::{ComfyError, ParamError};
-use crate::core::messages::{Messages, builtin, fill};
-
-#[derive(Debug)]
-pub(super) enum RunError {
-    Params(ParamError),
-    Comfy(ComfyError),
-    /// Independent failures: pre-flight checks report all of them at once, not the first.
-    Multiple(Vec<String>),
-    /// The whole run is bounded by one deadline:
-    /// a stalled connection must not outlive the configured limit,
-    /// just because it is not the polling loop.
-    Timeout {
-        stage: String,
-        seconds: u64,
-    },
-    /// The workflow JSON lost a field the manifest pointed at,
-    /// which can only happen if the file changed after it was loaded.
-    MissingField(String),
-    Io {
-        path: PathBuf,
-        detail: String,
-    },
-}
-
-impl RunError {
-    pub(super) fn io(path: impl Into<PathBuf>, err: impl ToString) -> Self {
-        Self::Io {
-            path: path.into(),
-            detail: err.to_string(),
-        }
-    }
-
-    /// Every branch defers to `[messages]`,
-    /// the legacy `Display` below uses the builtin copy,
-    /// so logs and the tests that predate the table keep their exact wording.
-    pub(super) fn render(&self, messages: &Messages) -> String {
-        let run = &messages.run;
-        match self {
-            Self::Params(err) => err.render(messages),
-            Self::Comfy(err) => err.render(messages),
-            Self::Multiple(items) => items.join(&run.multiple_separator),
-            Self::Timeout { stage, seconds } => fill(
-                &run.timeout,
-                &[("seconds", &seconds.to_string()), ("stage", stage)],
-            ),
-            Self::MissingField(pointer) => fill(&run.missing_field, &[("pointer", pointer)]),
-            Self::Io { path, detail } => fill(
-                &run.io,
-                &[("path", &path.display().to_string()), ("detail", detail)],
-            ),
-        }
-    }
-}
-
-impl fmt::Display for RunError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.render(builtin()))
-    }
-}
-
-impl From<ParamError> for RunError {
-    fn from(value: ParamError) -> Self {
-        Self::Params(value)
-    }
-}
-
-impl From<ComfyError> for RunError {
-    fn from(value: ComfyError) -> Self {
-        Self::Comfy(value)
-    }
-}
+use crate::config::Messages;
+use crate::core::error::{ComfyError, ParamError, RunError};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct OutputFile {

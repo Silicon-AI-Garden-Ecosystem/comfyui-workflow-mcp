@@ -10,18 +10,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value as Json};
 
-use crate::config::Workflow;
+use crate::config::{Messages, Workflow};
 use crate::core::comfy::{self, Client};
-use crate::core::error::{ComfyError, Stage};
-use crate::core::messages::Messages;
+use crate::core::error::{ComfyError, RunError, Stage};
 use crate::core::overrides;
-use crate::core::result::{RunError, RunFailure, RunOutput, create_run_dir};
+use crate::core::result::{RunFailure, RunOutput, create_run_dir};
 
 mod download;
 mod upload;
-
-#[cfg(test)]
-mod tests;
 
 /// Returns the directory and every expected output:
 /// drawn values stay in the artifacts, not in the response.
@@ -263,4 +259,33 @@ fn write_workflow(dir: &Path, prompt: &Json) -> Result<(), RunError> {
     let path = dir.join("workflow.json");
     let bytes = serde_json::to_vec_pretty(prompt).map_err(|err| RunError::io(path.clone(), err))?;
     std::fs::write(&path, bytes).map_err(|err| RunError::io(path, err))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::future::pending;
+    use std::time::{Duration, Instant};
+
+    use crate::config::builtin;
+    use crate::core::error::RunError;
+
+    use super::phase;
+
+    #[tokio::test]
+    async fn a_phase_past_the_deadline_names_the_stage() {
+        let messages = builtin();
+        let err = phase::<(), RunError>(
+            Instant::now(),
+            Duration::from_secs(300),
+            &messages.run.stage_upload,
+            pending(),
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(
+            err.to_string(),
+            "timed out after 300s while uploading files"
+        );
+    }
 }

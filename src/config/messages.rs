@@ -64,8 +64,8 @@ pub(crate) struct RunMessages {
     pub(crate) stage_download: String,
     pub(crate) missing_field: String,
     pub(crate) io: String,
-    pub(super) download_failed: String,
-    pub(super) download_skipped: String,
+    pub(crate) download_failed: String,
+    pub(crate) download_skipped: String,
     pub(crate) missing_upload_name: String,
     pub(crate) multiple_separator: String,
 }
@@ -113,7 +113,7 @@ pub(crate) fn fill(template: &str, args: &[(&str, &str)]) -> String {
 }
 
 pub(crate) fn builtin() -> &'static Messages {
-    crate::config::builtin_messages()
+    super::builtin_messages()
 }
 
 #[cfg(test)]

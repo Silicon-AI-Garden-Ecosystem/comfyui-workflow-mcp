@@ -13,11 +13,10 @@ use rmcp::{ErrorData, tool, tool_router};
 use serde::Deserialize;
 use serde_json::{Map, Value as Json};
 
-use crate::config::{self, Descriptions};
+use crate::config::{self, Descriptions, Messages, fill};
 use crate::core::comfy::Client;
 use crate::core::execution;
 use crate::core::home;
-use crate::core::messages::{Messages, fill};
 use crate::core::output::{fail, run_failure, run_success, with_run_output_schema};
 
 use super::{Server, args_schema, unknown_host, unknown_workflow};
@@ -238,7 +237,7 @@ fn output_root(
 #[cfg(test)]
 mod tests {
     use super::output_root;
-    use crate::core::messages::builtin;
+    use crate::config::builtin;
     use std::path::{Path, PathBuf};
 
     #[test]

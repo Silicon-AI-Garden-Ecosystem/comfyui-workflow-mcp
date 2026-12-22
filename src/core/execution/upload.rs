@@ -5,11 +5,11 @@ use std::time::Instant;
 use bytes::Bytes;
 use tokio::task::JoinSet;
 
+use crate::config::{Messages, fill};
 use crate::core::comfy::Client;
+use crate::core::error::RunError;
 use crate::core::file;
-use crate::core::messages::{Messages, fill};
 use crate::core::overrides::FileSlot;
-use crate::core::result::RunError;
 
 // comfyui serializes its own queue,
 // four uploads in flight is enough to hide latency,
@@ -191,7 +191,7 @@ async fn upload_one(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::messages::builtin;
+    use crate::config::builtin;
 
     #[test]
     fn the_same_content_is_uploaded_once() {

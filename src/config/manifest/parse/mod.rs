@@ -6,7 +6,7 @@ use serde_json::Value as Json;
 use toml::Spanned;
 
 use super::*;
-use crate::core::error::LoadError;
+use crate::config::error::LoadError;
 
 mod hooks;
 mod param;

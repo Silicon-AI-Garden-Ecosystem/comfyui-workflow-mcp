@@ -7,7 +7,7 @@ use std::path::Path;
 
 use serde_json::Value as Json;
 
-use crate::core::error::LoadError;
+use crate::config::error::LoadError;
 
 use super::Host;
 use super::manifest::Manifest;

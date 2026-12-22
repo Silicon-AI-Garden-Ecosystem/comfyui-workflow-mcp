@@ -4,41 +4,79 @@
 //! Nothing re-wraps the text.
 
 use std::fmt;
-use std::path::Path;
+use std::path::PathBuf;
 
-use crate::core::messages::{Messages, builtin, fill};
+use crate::config::{Messages, builtin, fill};
 
-/// A startup failure, anchored at a location the reader can open (`file:line`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LoadError {
-    pub(crate) at: String,
-    pub(crate) message: String,
+#[derive(Debug)]
+pub(super) enum RunError {
+    Params(ParamError),
+    Comfy(ComfyError),
+    /// Independent failures: pre-flight checks report all of them at once, not the first.
+    Multiple(Vec<String>),
+    /// The whole run is bounded by one deadline:
+    /// a stalled connection must not outlive the configured limit,
+    /// just because it is not the polling loop.
+    Timeout {
+        stage: String,
+        seconds: u64,
+    },
+    /// The workflow JSON lost a field the manifest pointed at,
+    /// which can only happen if the file changed after it was loaded.
+    MissingField(String),
+    Io {
+        path: PathBuf,
+        detail: String,
+    },
 }
 
-impl LoadError {
-    pub(crate) fn new(at: impl Into<String>, message: impl Into<String>) -> Self {
-        Self {
-            at: at.into(),
-            message: message.into(),
+impl RunError {
+    pub(super) fn io(path: impl Into<PathBuf>, err: impl ToString) -> Self {
+        Self::Io {
+            path: path.into(),
+            detail: err.to_string(),
         }
     }
 
-    pub(crate) fn at_file(path: &Path) -> String {
-        path.display().to_string()
-    }
-
-    pub(crate) fn at_line(path: &Path, line: usize) -> String {
-        format!("{}:{}", path.display(), line)
+    /// Every branch defers to `[messages]`,
+    /// the legacy `Display` below uses the builtin copy,
+    /// so logs and the tests that predate the table keep their exact wording.
+    pub(super) fn render(&self, messages: &Messages) -> String {
+        let run = &messages.run;
+        match self {
+            Self::Params(err) => err.render(messages),
+            Self::Comfy(err) => err.render(messages),
+            Self::Multiple(items) => items.join(&run.multiple_separator),
+            Self::Timeout { stage, seconds } => fill(
+                &run.timeout,
+                &[("seconds", &seconds.to_string()), ("stage", stage)],
+            ),
+            Self::MissingField(pointer) => fill(&run.missing_field, &[("pointer", pointer)]),
+            Self::Io { path, detail } => fill(
+                &run.io,
+                &[("path", &path.display().to_string()), ("detail", detail)],
+            ),
+        }
     }
 }
 
-impl fmt::Display for LoadError {
+impl fmt::Display for RunError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.at, self.message)
+        f.write_str(&self.render(builtin()))
     }
 }
 
-impl std::error::Error for LoadError {}
+impl From<ParamError> for RunError {
+    fn from(value: ParamError) -> Self {
+        Self::Params(value)
+    }
+}
+
+impl From<ComfyError> for RunError {
+    fn from(value: ComfyError) -> Self {
+        Self::Comfy(value)
+    }
+}
 
 /// Parameter validation failure: exactly the errors the model is able to fix.
 #[derive(Debug, Clone, PartialEq)]
