@@ -82,13 +82,7 @@ pub(crate) async fn execute(
         .map_err(|err| RunError::io(host_root.clone(), err))?;
     let dir = std::fs::canonicalize(&dir).map_err(|err| RunError::io(dir.clone(), err))?;
     if let Err(err) = write_workflow(&dir, &prompt) {
-        return Err(RunFailure::with_output(
-            err,
-            RunOutput {
-                dir: dir.clone(),
-                files: Vec::new(),
-            },
-        ));
+        return Err(failure_without_files(err, &dir));
     }
 
     let submitted = match phase(
@@ -102,13 +96,7 @@ pub(crate) async fn execute(
         Ok(submitted) => submitted,
         Err(err) => {
             tracing::warn!(dir = %dir.display(), error = %err, "submit failed");
-            return Err(RunFailure::with_output(
-                err,
-                RunOutput {
-                    dir: dir.clone(),
-                    files: Vec::new(),
-                },
-            ));
+            return Err(failure_without_files(err, &dir));
         }
     };
     tracing::info!(
@@ -129,15 +117,7 @@ pub(crate) async fn execute(
     .await
     {
         Ok(entry) => entry,
-        Err(err) => {
-            return Err(RunFailure::with_output(
-                err.into(),
-                RunOutput {
-                    dir: dir.clone(),
-                    files: Vec::new(),
-                },
-            ));
-        }
+        Err(err) => return Err(failure_without_files(err.into(), &dir)),
     };
 
     let remote = comfy::collect_files(&entry.outputs);
@@ -169,6 +149,16 @@ pub(crate) async fn execute(
     );
 
     Ok(RunOutput { dir, files })
+}
+
+fn failure_without_files(error: RunError, dir: &Path) -> RunFailure {
+    RunFailure::with_output(
+        error,
+        RunOutput {
+            dir: dir.to_path_buf(),
+            files: Vec::new(),
+        },
+    )
 }
 
 async fn poll(

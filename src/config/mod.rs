@@ -12,7 +12,7 @@ mod workflow;
 
 pub(crate) use builtin::{descriptions as builtin_descriptions, messages as builtin_messages};
 pub(crate) use default_args::DefaultArgs;
-pub(crate) use env::Host;
+pub(crate) use env::{Host, parse_base_url};
 pub(crate) use manifest::{Param, ParamType};
 pub(crate) use messages::{Messages, builtin, fill};
 pub(crate) use setting::{Descriptions, LogLevel, Setting};
@@ -118,7 +118,7 @@ mod tests {
 
         assert_eq!(
             loaded.workflows.hosts()[0].base_url,
-            "http://from-the-config:1234"
+            "http://from-the-config:1234/"
         );
     }
 

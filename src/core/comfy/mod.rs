@@ -95,16 +95,12 @@ fn parse_body(stage: Stage, status: u16, body: &str) -> Result<Json, ComfyError>
 // Non-200 handling: a JSON body is forwarded verbatim,
 // anything else is cut to 500 bytes so that a proxy's HTML page never becomes the model's context.
 fn json_error(stage: Stage, status: u16, body: &str) -> ComfyError {
-    match serde_json::from_str::<Json>(body) {
+    match parse_body(stage, status, body) {
         Ok(value) => ComfyError::Raw {
             stage,
             detail: pretty(&value),
         },
-        Err(_) => ComfyError::HttpStatus {
-            stage,
-            status,
-            body: preview_body(body),
-        },
+        Err(err) => err,
     }
 }
 

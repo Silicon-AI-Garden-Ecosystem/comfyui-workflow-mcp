@@ -136,3 +136,36 @@ fn a_new_workflow_shows_up_without_restarting() {
     drop(stdin);
     child.wait().unwrap();
 }
+
+#[test]
+fn invalid_base_url_fails_before_serving() {
+    for (base_url, expected) in [
+        ("not a url", "invalid base_url"),
+        ("ftp://example.com", "scheme must be http or https"),
+    ] {
+        let dir = tempfile::TempDir::new().unwrap();
+        write_config(dir.path());
+        std::fs::write(
+            dir.path().join("env.toml"),
+            format!(
+                "[[hosts]]\nname = \"local\"\ndescription = \"test host\"\nbase_url = \"{base_url}\"\n"
+            ),
+        )
+        .unwrap();
+
+        let output = Command::new(env!("CARGO_BIN_EXE_comfyui-workflow-mcp"))
+            .env("HOME", dir.path())
+            .env("XDG_CONFIG_HOME", xdg_config_home(dir.path()))
+            .env("XDG_STATE_HOME", dir.path().join("state"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .expect("the binary should start");
+
+        assert!(!output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(expected), "stderr: {stderr}");
+        assert!(stderr.contains("host \"local\""), "stderr: {stderr}");
+    }
+}

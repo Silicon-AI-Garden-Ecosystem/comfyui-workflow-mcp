@@ -2,7 +2,9 @@ use std::time::Instant;
 
 use bytes::Bytes;
 use serde_json::Value as Json;
+use url::Url;
 
+use crate::config::parse_base_url;
 use crate::core::error::{ComfyError, Stage, preview_body};
 use crate::core::retry::with_retry;
 
@@ -14,7 +16,7 @@ use super::{
 #[derive(Clone)]
 pub(crate) struct Client {
     http: reqwest::Client,
-    base: String,
+    base: Url,
 }
 
 impl Client {
@@ -22,6 +24,8 @@ impl Client {
     /// the TLS behaviour rides on the URL scheme,
     /// so a client must not outlive a configuration change.
     pub(crate) fn new(base_url: &str) -> Result<Self, ComfyError> {
+        let base = parse_base_url(base_url).map_err(check_error)?;
+
         // reqwest 0.13 panics in `build()` unless its crypto provider is installed,
         // installing it twice returns Err, which is harmless here.
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
@@ -30,23 +34,20 @@ impl Client {
 
         // reqwest loads the platform root certificates while building the client,
         // even for plain http: without /etc/ssl/certs (nix sandbox) that build fails outright.
-        if !is_https(base_url) {
+        if base.scheme() != "https" {
             builder = builder.tls_danger_accept_invalid_certs(true);
         }
 
         let http = builder.build().map_err(|err| ComfyError::Transport {
-            url: base_url.to_string(),
+            url: base.to_string(),
             detail: error_chain(&err),
         })?;
 
-        Ok(Self {
-            http,
-            base: base_url.to_string(),
-        })
+        Ok(Self { http, base })
     }
 
     pub(crate) async fn system_stats(&self) -> Result<String, ComfyError> {
-        let request = self.http.get(self.url("/system_stats"));
+        let request = self.http.get(self.endpoint("system_stats")?);
         let response = self.send(request).await?;
         let status = response.status().as_u16();
         let body = self.text(response).await?;
@@ -82,7 +83,7 @@ impl Client {
     async fn has_input_once(&self, name: &str) -> Result<bool, ComfyError> {
         let request = self
             .http
-            .head(self.url("/view"))
+            .head(self.endpoint("view")?)
             .query(&[("filename", name), ("type", "input")]);
         let response = self.send(request).await?;
 
@@ -126,7 +127,10 @@ impl Client {
                     .file_name(name.to_string()),
             );
 
-        let request = self.http.post(self.url("/upload/image")).multipart(form);
+        let request = self
+            .http
+            .post(self.endpoint("upload/image")?)
+            .multipart(form);
         let response = self.send(request).await?;
         let status = response.status().as_u16();
         let body = self.text(response).await?;
@@ -161,7 +165,7 @@ impl Client {
         client_id: &str,
     ) -> Result<SubmitOk, ComfyError> {
         let payload = serde_json::json!({ "prompt": prompt, "client_id": client_id });
-        let request = self.http.post(self.url("/prompt")).json(&payload);
+        let request = self.http.post(self.endpoint("prompt")?).json(&payload);
         let response = self.send(request).await?;
         let status = response.status().as_u16();
         let body = self.text(response).await?;
@@ -212,7 +216,8 @@ impl Client {
 
     async fn history_once(&self, prompt_id: &str) -> Result<Option<HistoryEntry>, ComfyError> {
         // The id must be in the path: without it ComfyUI returns the whole history.
-        let request = self.http.get(self.url(&format!("/history/{prompt_id}")));
+        let path = format!("history/{prompt_id}");
+        let request = self.http.get(self.endpoint(&path)?);
         let response = self.send(request).await?;
         let status = response.status().as_u16();
         let body = self.text(response).await?;
@@ -260,7 +265,7 @@ impl Client {
     ) -> Result<DownloadResponse, ComfyError> {
         // Real ComfyUI file names contain non-ASCII characters,
         // and a raw query would 400 the request line, `.query()` percent-encodes them.
-        let request = self.http.get(self.url("/view")).query(&[
+        let request = self.http.get(self.endpoint("view")?).query(&[
             ("filename", file.filename.as_str()),
             ("subfolder", file.subfolder.as_str()),
             ("type", file.kind.as_str()),
@@ -277,7 +282,7 @@ impl Client {
         if status == 200 {
             return Ok(DownloadResponse {
                 response,
-                url: self.base.clone(),
+                url: self.base.to_string(),
             });
         }
 
@@ -289,8 +294,10 @@ impl Client {
         })
     }
 
-    fn url(&self, path: &str) -> String {
-        format!("{}{path}", self.base)
+    fn endpoint(&self, path: &str) -> Result<Url, ComfyError> {
+        self.base
+            .join(path)
+            .map_err(|err| check_error(format!("invalid endpoint {path:?}: {err}")))
     }
 
     async fn send(
@@ -306,15 +313,17 @@ impl Client {
 
     fn transport(&self, err: reqwest::Error) -> ComfyError {
         ComfyError::Transport {
-            url: self.base.clone(),
+            url: self.base.to_string(),
             detail: err.to_string(),
         }
     }
 }
 
-fn is_https(url: &str) -> bool {
-    url.get(..8)
-        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"))
+fn check_error(detail: impl Into<String>) -> ComfyError {
+    ComfyError::Raw {
+        stage: Stage::Check,
+        detail: detail.into(),
+    }
 }
 
 #[cfg(test)]
@@ -322,11 +331,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn is_https_does_not_panic_on_non_ascii_prefix() {
-        assert!(is_https("https://example.com"));
-        assert!(is_https("HTTPS://example.com"));
-        assert!(!is_https("http://example.com"));
-        assert!(!is_https("éééaé"));
+    fn base_url_with_or_without_trailing_slash_uses_the_same_endpoint() {
+        let with = Client::new("http://example.com:8188/").unwrap();
+        let without = Client::new("http://example.com:8188").unwrap();
+
+        assert_eq!(with.base, without.base);
+        assert_eq!(
+            with.endpoint("system_stats").unwrap().as_str(),
+            "http://example.com:8188/system_stats"
+        );
+        assert_eq!(
+            without.endpoint("system_stats").unwrap().as_str(),
+            "http://example.com:8188/system_stats"
+        );
+    }
+
+    #[test]
+    fn base_url_path_prefix_is_kept() {
+        let client = Client::new("http://example.com:8188/api").unwrap();
+
+        assert_eq!(
+            client.endpoint("system_stats").unwrap().as_str(),
+            "http://example.com:8188/api/system_stats"
+        );
+    }
+
+    #[test]
+    fn invalid_base_url_is_rejected() {
+        let err = Client::new("ftp://example.com").err().unwrap();
+
+        assert!(matches!(err, ComfyError::Raw { .. }));
+        assert!(
+            err.render(crate::config::builtin())
+                .contains("scheme must be http or https")
+        );
     }
 
     #[test]

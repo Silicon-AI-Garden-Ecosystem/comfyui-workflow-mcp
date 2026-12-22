@@ -4,6 +4,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 use serde::Deserialize;
+use url::Url;
 
 use super::builtin::ENV_TOML;
 use super::validate_name;
@@ -40,18 +41,43 @@ pub(super) fn load(env_file: &Path) -> Result<Env, String> {
 // and half of it coming from elsewhere makes "delete a host" mean nothing.
 // Missing entries are a parse error, so the shape stays one file.
 fn parse(text: &str, at: &str) -> Result<Env, String> {
-    let env: Env = toml::from_str(text).map_err(|err| format!("{at}: {err}"))?;
+    let mut env: Env = toml::from_str(text).map_err(|err| format!("{at}: {err}"))?;
     let mut seen = BTreeSet::new();
-    for host in &env.hosts {
+    for host in &mut env.hosts {
         validate_name("host", &host.name).map_err(|message| format!("{at}: {message}"))?;
         if !seen.insert(host.name.clone()) {
             return Err(format!("{at}: duplicate host {:?}", host.name));
         }
-        if host.base_url.trim().is_empty() {
-            return Err(format!("{at}: host {:?} has an empty base_url", host.name));
-        }
+        let url = parse_base_url(&host.base_url)
+            .map_err(|message| format!("{at}: host {:?}: {message}", host.name))?;
+        host.base_url = url.to_string();
     }
     Ok(env)
+}
+
+// Canonical URL with a trailing slash on the path, so `Url::join` resolves API paths
+// the same way whether the user wrote `http://host:8188` or `http://host:8188/`.
+pub(crate) fn parse_base_url(raw: &str) -> Result<Url, String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Err("empty base_url".to_string());
+    }
+    let mut url = Url::parse(raw).map_err(|err| format!("invalid base_url: {err}"))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(format!(
+            "base_url scheme must be http or https, got {:?}",
+            url.scheme()
+        ));
+    }
+    if url.host_str().is_none() {
+        return Err("base_url must include a host".to_string());
+    }
+    if url.query().is_some() || url.fragment().is_some() {
+        return Err("base_url must not include a query or fragment".to_string());
+    }
+    let path = url.path().trim_end_matches('/');
+    url.set_path(&format!("{path}/"));
+    Ok(url)
 }
 
 #[cfg(test)]
@@ -106,7 +132,7 @@ mod tests {
             vec![Host {
                 name: "gpu".to_string(),
                 description: "remote".to_string(),
-                base_url: "http://gpu:8188".to_string(),
+                base_url: "http://gpu:8188/".to_string(),
             }]
         );
         assert_ne!(loaded.hosts, builtin_env().hosts);
@@ -137,6 +163,39 @@ mod tests {
         let error = load(&file).unwrap_err();
 
         assert!(error.contains("host name must not contain"), "{error}");
+    }
+
+    #[test]
+    fn base_url_is_normalized_with_or_without_a_trailing_slash() {
+        let without = parse(
+            "[[hosts]]\nname = \"a\"\ndescription = \"x\"\nbase_url = \"http://a:8188\"\n",
+            "test",
+        )
+        .unwrap();
+        let with = parse(
+            "[[hosts]]\nname = \"a\"\ndescription = \"x\"\nbase_url = \"http://a:8188//\"\n",
+            "test",
+        )
+        .unwrap();
+
+        assert_eq!(without, with);
+        assert_eq!(without.hosts[0].base_url, "http://a:8188/");
+    }
+
+    #[test]
+    fn an_invalid_base_url_is_rejected() {
+        for (base_url, expected) in [
+            ("not a url", "invalid base_url"),
+            ("ftp://example.com", "scheme must be http or https"),
+            ("http://example.com/?x=1", "query or fragment"),
+        ] {
+            let env = format!(
+                "[[hosts]]\nname = \"a\"\ndescription = \"x\"\nbase_url = \"{base_url}\"\n"
+            );
+            let error = parse(&env, "test").unwrap_err();
+            assert!(error.contains(expected), "{error}");
+            assert!(error.contains("host \"a\""), "{error}");
+        }
     }
 
     #[test]

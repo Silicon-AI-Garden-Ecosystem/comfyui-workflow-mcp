@@ -266,6 +266,41 @@ fn run_returns_structured_outputs() {
 }
 
 #[test]
+fn run_accepts_base_url_with_trailing_slash() {
+    let history = history_body(&[("good.png", "output")]);
+    let (addr, server) = spawn_http_server(3, move |request| {
+        match (request.method.as_str(), request.path.as_str()) {
+            ("POST", "/prompt") => (200, br#"{"prompt_id":"p1","node_errors":{}}"#.to_vec()),
+            ("GET", "/history/p1") => (200, history.clone()),
+            ("GET", path) if path.contains("filename=good.png") => (200, b"good".to_vec()),
+            _ => (404, Vec::new()),
+        }
+    });
+    let dir = tempfile::TempDir::new().unwrap();
+    write_config(dir.path());
+    write_host_url(dir.path(), &format!("http://{addr}/"));
+    let run = call(
+        3,
+        "run",
+        serde_json::json!({
+            "host_name": "local",
+            "workflow_name": "image_sdxl_simple",
+            "params": { "prompt": "x" },
+        }),
+    );
+    let session = session_in(dir.path(), &[INIT, &run]);
+    server.join().unwrap();
+    let response = session.responses.iter().find(|r| r["id"] == 3).unwrap();
+
+    assert_eq!(response["result"]["isError"], false);
+    let structured = &response["result"]["structuredContent"];
+    assert_eq!(
+        structured["files"],
+        serde_json::json!([{ "name": "0.png" }])
+    );
+}
+
+#[test]
 fn partial_download_failure_returns_structured_files_and_error_text() {
     let history = history_body(&[("good.png", "output"), ("bad.png", "output")]);
     let (addr, server) = spawn_http_server(4, move |request| {
