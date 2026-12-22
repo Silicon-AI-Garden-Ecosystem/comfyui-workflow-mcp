@@ -9,18 +9,18 @@ name = "comfyui-workflow-mcp"
 path = "src/main.rs"
 
 [dependencies]
+# aws-lc-rs is already in the tree as rustls's crypto backend,
+# so this adds no build step; a separate hashing crate would.
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "multipart", "query", "rustls-no-provider"] }
 # MCP protocol.
 # rmcp's `server` feature already turns on `schemars`, and rmcp 3.7 pins schemars ^1:
 # never depend on schemars directly,
 # a second line with 0.8 would give us two JsonSchema traits.
-reqwest = { version = "0.13", default-features = false, features = ["json", "multipart", "query", "rustls-no-provider"] }
-# ring is already in the tree as rustls's crypto backend,
-# so this adds no build step; a separate hashing crate would.
-ring = "0.17"
 rmcp = { version = "3.7", default-features = false, features = ["macros", "server", "transport-io"] }
 # Only to give reqwest's rustls a crypto backend:
-# ring needs no cmake/perl (aws-lc-rs does).
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# aws-lc-rs supports post-quantum key exchange; non-FIPS builds need no cmake/perl.
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 # Never enable preserve_order:
 # parameter overrides rely on the stable order of BTreeMap.

@@ -79,7 +79,7 @@ fn digest(path: &Path) -> Result<String, FileError> {
         detail: err.to_string(),
     })?;
 
-    let mut context = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut context = aws_lc_rs::digest::Context::new(&aws_lc_rs::digest::SHA256);
     let mut buffer = vec![0u8; CHUNK];
     loop {
         let read = file.read(&mut buffer).map_err(|err| FileError::Read {

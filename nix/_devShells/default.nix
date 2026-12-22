@@ -23,6 +23,10 @@ let
   );
 in
 pkgs.mkShell {
+  buildInputs = with pkgs; [
+    aws-lc
+  ];
+
   packages = with pkgs; [
     cargo
     clippy
@@ -32,6 +36,7 @@ pkgs.mkShell {
     nixd
     nixfmt
     nixfmt-tree
+    pkg-config
     rom
     rust-analyzer
     rustc
@@ -39,6 +44,8 @@ pkgs.mkShell {
   ];
 
   shellHook = ''
+    export AWS_LC_SYS_USE_SYSTEM=1
+
     ln -sfn ${dprintSettings} dprint.json
     ln -sfn "$PWD/.home/cache" "$HOME/.cache/comfyui-workflow-mcp"
     ln -sfn "$PWD/.home/config" "$HOME/.config/comfyui-workflow-mcp"

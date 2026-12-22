@@ -1,5 +1,7 @@
 {
   lib,
+  aws-lc,
+  pkg-config,
   rustPlatform,
 }:
 
@@ -9,7 +11,15 @@ rustPlatform.buildRustPackage (finalAttrs: {
 
   src = ../../..;
 
-  cargoHash = "sha256-JlfjMV8sP0wjJ80ijFWwesLmZoDvOINyyhnsZFFPtoI=";
+  cargoHash = "sha256-hjYxH0gw80NRcwX75I8iFZuNaByuFjG1ZlZlDHb2ROk=";
+
+  nativeBuildInputs = [
+    pkg-config
+  ];
+
+  buildInputs = [
+    aws-lc
+  ];
 
   doCheck = true;
 

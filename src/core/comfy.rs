@@ -75,7 +75,7 @@ impl Client {
     pub(crate) fn new(base_url: &str) -> Result<Self, ComfyError> {
         // reqwest 0.13 panics in `build()` unless its crypto provider is installed,
         // installing it twice returns Err, which is harmless here.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
         let mut builder = reqwest::Client::builder().tls_backend_rustls();
 
