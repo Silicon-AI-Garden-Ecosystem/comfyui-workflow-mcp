@@ -23,10 +23,8 @@ use super::{Server, args_schema, unknown_host, unknown_workflow};
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct RunArgs {
-    #[serde(default)]
-    host_name: Option<String>,
-    #[serde(default)]
-    workflow_name: Option<String>,
+    host_name: String,
+    workflow_name: String,
     #[serde(default)]
     params: Option<Map<String, Json>>,
     #[serde(default)]
@@ -48,52 +46,21 @@ impl Server {
         };
 
         let messages = &loaded.setting.messages;
-        let default_path = loaded.setting.paths.default_args_file.display().to_string();
-        let defaults = match &loaded.default_args {
-            Ok(defaults) => Some(defaults),
-            Err(err) if args.host_name.is_some() && args.workflow_name.is_some() => {
-                tracing::warn!(error = err.as_str(), "default args ignored");
-                None
-            }
-            Err(err) => return Ok(fail(err.clone())),
-        };
 
-        let (host_name, host_defaulted) = match resolve_arg(
-            args.host_name,
-            defaults.and_then(|d| d.host_name.clone()),
-            "host_name",
-            &default_path,
-            messages,
-        ) {
-            Ok(resolved) => resolved,
-            Err(message) => return Ok(fail(message)),
-        };
-
-        let (workflow_name, workflow_defaulted) = match resolve_arg(
-            args.workflow_name,
-            defaults.and_then(|d| d.workflow_name.clone()),
-            "workflow_name",
-            &default_path,
-            messages,
-        ) {
-            Ok(resolved) => resolved,
-            Err(message) => return Ok(fail(message)),
-        };
-
-        let Some(host) = loaded.workflows.host(&host_name) else {
-            let mut message = unknown_host(&loaded.workflows, &host_name, messages);
-            message.push_str(&from_defaults_note(host_defaulted, &default_path, messages));
-            return Ok(fail(message));
-        };
-        let Some(workflow) = loaded.workflows.get(&host_name, &workflow_name) else {
-            let mut message =
-                unknown_workflow(&loaded.workflows, &host_name, &workflow_name, messages);
-            message.push_str(&from_defaults_note(
-                workflow_defaulted,
-                &default_path,
+        let Some(host) = loaded.workflows.host(&args.host_name) else {
+            return Ok(fail(unknown_host(
+                &loaded.workflows,
+                &args.host_name,
                 messages,
-            ));
-            return Ok(fail(message));
+            )));
+        };
+        let Some(workflow) = loaded.workflows.get(&args.host_name, &args.workflow_name) else {
+            return Ok(fail(unknown_workflow(
+                &loaded.workflows,
+                &args.host_name,
+                &args.workflow_name,
+                messages,
+            )));
         };
 
         // The TLS backend follows the URL scheme,
@@ -104,12 +71,8 @@ impl Server {
             Err(err) => return Ok(fail(err.render(messages))),
         };
 
-        let output_path = args
-            .output_path
-            .as_deref()
-            .or_else(|| defaults.and_then(|d| d.output_path.as_deref()));
         let root = match output_root(
-            output_path,
+            args.output_path.as_deref(),
             &loaded.setting.paths.output_dir,
             &home::dir(),
             messages,
@@ -118,10 +81,7 @@ impl Server {
             Err(err) => return Ok(fail(err)),
         };
 
-        let requested_timeout = args
-            .timeout_seconds
-            .or_else(|| defaults.and_then(|d| d.timeout_seconds));
-        let timeout_seconds = match requested_timeout {
+        let timeout_seconds = match args.timeout_seconds {
             None => loaded.setting.timings.timeout_seconds,
             Some(0) => {
                 return Ok(fail(fill(
@@ -137,8 +97,6 @@ impl Server {
         tracing::info!(
             host = %workflow.host,
             workflow = %workflow.name,
-            host_defaulted,
-            workflow_defaulted,
             "run"
         );
         match execution::execute(
@@ -158,48 +116,13 @@ impl Server {
     }
 }
 
-fn resolve_arg(
-    value: Option<String>,
-    fallback: Option<String>,
-    key: &str,
-    default_path: &str,
-    messages: &Messages,
-) -> Result<(String, bool), String> {
-    let defaulted = value.is_none();
-    value
-        .or(fallback)
-        .map(|value| (value, defaulted))
-        .ok_or_else(|| {
-            fill(
-                &messages.tools.missing_arg,
-                &[("key", key), ("path", default_path)],
-            )
-        })
-}
-
-fn from_defaults_note(defaulted: bool, default_path: &str, messages: &Messages) -> String {
-    if defaulted {
-        fill(&messages.tools.from_defaults, &[("path", default_path)])
-    } else {
-        String::new()
-    }
-}
-
 pub(super) fn tool(descriptions: &Descriptions) -> Tool {
-    let host_arg = format!(
-        "{} {}",
-        descriptions.host_name_arg, descriptions.default_args_note
-    );
-    let workflow_arg = format!(
-        "{} {}",
-        descriptions.workflow_name_arg, descriptions.default_args_note
-    );
     with_run_output_schema(Tool::new(
         "run",
         descriptions.run_tool.clone(),
         args_schema::<RunArgs>(&[
-            ("host_name", host_arg.as_str()),
-            ("workflow_name", workflow_arg.as_str()),
+            ("host_name", &descriptions.host_name_arg),
+            ("workflow_name", &descriptions.workflow_name_arg),
             ("output_path", &descriptions.output_path_arg),
             ("timeout_seconds", &descriptions.timeout_seconds_arg),
         ]),

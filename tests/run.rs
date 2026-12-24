@@ -29,21 +29,15 @@ fn run_schema_and_early_rejections() {
             .contains("greater than 0")
     );
 
-    // A defaults file may supply any of them, so none can be marked required up front.
+    // Only the arguments that have no configured fallback are required up front.
     let required = required_fields(run);
-    for name in [
-        "host_name",
-        "workflow_name",
-        "output_path",
-        "timeout_seconds",
-    ] {
+    assert!(required.contains(&"host_name".to_string()), "{required:?}");
+    assert!(
+        required.contains(&"workflow_name".to_string()),
+        "{required:?}"
+    );
+    for name in ["output_path", "timeout_seconds"] {
         assert!(!required.contains(&name.to_string()), "{required:?}");
-    }
-    for name in ["host_name", "workflow_name"] {
-        let description = run["inputSchema"]["properties"][name]["description"]
-            .as_str()
-            .unwrap();
-        assert!(description.contains("default args file"), "{description}");
     }
 
     // Both rejections happen during validation, so no live ComfyUI is needed.
@@ -84,81 +78,6 @@ fn run_schema_and_early_rejections() {
         "{}",
         text_of(response)
     );
-}
-
-#[test]
-fn run_needs_host_and_workflow() {
-    let without_file = session(&[INIT, &call(3, "run", serde_json::json!({ "params": {} }))]);
-    let response = without_file
-        .responses
-        .iter()
-        .find(|r| r["id"] == 3)
-        .unwrap();
-    assert_eq!(response["result"]["isError"], true);
-    let text = text_of(response);
-    assert!(text.contains("host_name is required"), "{text}");
-    assert!(text.contains("default_args.toml"), "{text}");
-
-    // A partial defaults file fills only what it names.
-    let dir = tempfile::TempDir::new().unwrap();
-    write_config(dir.path());
-    write_defaults(dir.path(), "host_name = \"local\"\n");
-    let partial = session_in(
-        dir.path(),
-        &[INIT, &call(3, "run", serde_json::json!({ "params": {} }))],
-    );
-    let response = partial.responses.iter().find(|r| r["id"] == 3).unwrap();
-    assert_eq!(response["result"]["isError"], true);
-    assert!(
-        text_of(response).contains("workflow_name is required"),
-        "{}",
-        text_of(response)
-    );
-}
-
-#[test]
-fn run_resolves_host_and_workflow_from_the_defaults_file() {
-    let dir = tempfile::TempDir::new().unwrap();
-    write_config(dir.path());
-    let workflow = first_builtin_workflow();
-    write_defaults(
-        dir.path(),
-        &format!("host_name = \"local\"\nworkflow_name = \"{workflow}\"\n"),
-    );
-
-    let run = call(3, "run", serde_json::json!({ "params": {} }));
-    let session = session_in(dir.path(), &[INIT, &run]);
-    let response = session.responses.iter().find(|r| r["id"] == 3).unwrap();
-    let text = text_of(response);
-
-    assert_eq!(response["result"]["isError"], true);
-    assert!(!text.contains("is required"), "{text}");
-    assert!(
-        session.stderr.contains("host_defaulted=true"),
-        "{}",
-        session.stderr
-    );
-    assert!(
-        session.stderr.contains("workflow_defaulted=true"),
-        "{}",
-        session.stderr
-    );
-}
-
-#[test]
-fn a_broken_defaults_file_only_fails_calls_that_need_it() {
-    let dir = tempfile::TempDir::new().unwrap();
-    write_config(dir.path());
-    write_defaults(dir.path(), "hostname = \"local\"\n");
-
-    let needs_it = call(3, "run", serde_json::json!({ "params": {} }));
-    let session = session_in(dir.path(), &[INIT, &needs_it]);
-    let response = session.responses.iter().find(|r| r["id"] == 3).unwrap();
-
-    assert_eq!(response["result"]["isError"], true);
-    let text = text_of(response);
-    assert!(text.contains("default_args.toml"), "{text}");
-    assert!(text.contains("unknown field"), "{text}");
 }
 
 #[test]

@@ -2,7 +2,6 @@
 //! it stays out of the set and the reason is logged.
 
 mod builtin;
-mod default_args;
 mod env;
 mod error;
 pub(crate) mod manifest;
@@ -11,7 +10,6 @@ mod setting;
 mod workflow;
 
 pub(crate) use builtin::{descriptions as builtin_descriptions, messages as builtin_messages};
-pub(crate) use default_args::DefaultArgs;
 pub(crate) use env::{Host, parse_base_url};
 pub(crate) use manifest::{Param, ParamType};
 pub(crate) use messages::{Messages, builtin, fill};
@@ -22,10 +20,6 @@ pub(crate) use workflow::{Workflow, Workflows};
 pub(crate) struct Config {
     pub(crate) setting: Setting,
     pub(crate) workflows: Workflows,
-    /// `Err` instead of a failed load:
-    /// a call that passes every argument never reads the file,
-    /// so only the calls that rely on it should report the problem.
-    pub(crate) default_args: Result<DefaultArgs, String>,
 }
 
 pub(crate) fn load() -> Result<Config, String> {
@@ -35,12 +29,7 @@ pub(crate) fn load() -> Result<Config, String> {
 fn combine(setting: Setting) -> Result<Config, String> {
     let env = env::load(&setting.paths.env_file)?;
     let workflows = workflow::load(&setting.paths.workflows_dir, &env.hosts);
-    let default_args = default_args::load(&setting.paths.default_args_file);
-    Ok(Config {
-        setting,
-        workflows,
-        default_args,
-    })
+    Ok(Config { setting, workflows })
 }
 
 // Host names become directory names, workflow names come from file names:

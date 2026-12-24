@@ -289,29 +289,3 @@ pub(super) fn tool<'a>(session: &'a Session, name: &str) -> &'a Json {
         .find(|tool| tool["name"] == name)
         .unwrap_or_else(|| panic!("no tool named {name}"))
 }
-
-// The defaults path is derived from `XDG_STATE_HOME`, the only lever a test has.
-fn defaults_path(dir: &Path) -> PathBuf {
-    dir.join("state/comfyui-workflow-mcp/default_args.toml")
-}
-
-pub(super) fn write_defaults(dir: &Path, text: &str) {
-    let path = defaults_path(dir);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
-}
-
-// A copied name would go stale the day the fixture is renamed.
-pub(super) fn first_builtin_workflow() -> String {
-    let mut names: Vec<String> = std::fs::read_dir(workflows_dir().join("local"))
-        .unwrap()
-        .filter_map(|entry| entry.ok())
-        .filter_map(|entry| {
-            let path = entry.path();
-            (path.extension()? == "json")
-                .then(|| path.file_stem().unwrap().to_string_lossy().into_owned())
-        })
-        .collect();
-    names.sort();
-    names.remove(0)
-}

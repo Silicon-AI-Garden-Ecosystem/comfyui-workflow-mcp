@@ -38,7 +38,6 @@ pub(crate) struct Paths {
     pub(crate) logs_dir: PathBuf,
     pub(crate) output_dir: PathBuf,
     pub(crate) workflows_dir: PathBuf,
-    pub(crate) default_args_file: PathBuf,
 }
 
 #[derive(Debug, PartialEq, Deserialize)]
@@ -57,7 +56,6 @@ pub(crate) struct Descriptions {
     pub(crate) workflow_name_arg: String,
     pub(crate) output_path_arg: String,
     pub(crate) timeout_seconds_arg: String,
-    pub(crate) default_args_note: String,
     pub(crate) hint_hosts: String,
     pub(crate) hint_workflows: String,
 }
