@@ -143,7 +143,7 @@ fn error_text_comes_from_the_config() {
     write_config(dir.path());
     append_to_config(
         dir.path(),
-        "[messages.params]\nmissing = \"MISSING: {list}\"\n\n[messages.tools]\nworkflow_name_needs_host = \"NEED HOST\"\n",
+        "[messages.params]\nmissing = \"MISSING: {list}\"\n\n[messages.tools]\nunknown_host = \"UNKNOWN HOST {name}\"\n",
     );
 
     let run = call(
@@ -151,12 +151,12 @@ fn error_text_comes_from_the_config() {
         "run",
         serde_json::json!({ "host_name": "local", "workflow_name": "image_sdxl_simple", "params": {} }),
     );
-    let search = call(
+    let list = call(
         4,
-        "search",
-        serde_json::json!({ "workflow_name": "image_sdxl_simple" }),
+        "list_workflows",
+        serde_json::json!({ "host_name": "nope" }),
     );
-    let session = session_in(dir.path(), &[INIT, LIST, &run, &search]);
+    let session = session_in(dir.path(), &[INIT, LIST, &run, &list]);
 
     let run = session.responses.iter().find(|r| r["id"] == 3).unwrap();
     assert_eq!(run["result"]["isError"], true);
@@ -170,8 +170,8 @@ fn error_text_comes_from_the_config() {
         serde_json::json!({ "errors": [text_of(run)] })
     );
 
-    let search = session.responses.iter().find(|r| r["id"] == 4).unwrap();
-    assert_eq!(text_of(search), "NEED HOST");
+    let list = session.responses.iter().find(|r| r["id"] == 4).unwrap();
+    assert_eq!(text_of(list), "UNKNOWN HOST nope");
 }
 
 #[test]

@@ -1,10 +1,13 @@
-//! The tool surface is two tools and three signatures:
-//! fewer fields for the model to copy means fewer ways to copy wrong.
+//! The tool surface is four thin MCP wrappers:
+//! three discovery tools with one job each, and `run` with one entry point.
+//! Their behavior lives in `core`; this layer only owns tool names, argument schemas and routing.
 //! The server holds no state either,
 //! so every call re-reads the configuration and rescans the workflows directory.
 
+mod get_workflow_params;
+mod list_hosts;
+mod list_workflows;
 mod run;
-mod search;
 
 use std::process::ExitCode;
 
@@ -17,7 +20,7 @@ use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt, tool_handler, transport::stdio};
 use serde_json::Value as Json;
 
-use crate::config::{self, Messages, Workflows, fill};
+use crate::config;
 
 pub(crate) async fn serve() -> ExitCode {
     let server = Server;
@@ -43,7 +46,9 @@ pub(crate) async fn serve() -> ExitCode {
 struct Server;
 
 fn router() -> ToolRouter<Server> {
-    let mut router = Server::search_router();
+    let mut router = Server::list_hosts_router();
+    router.merge(Server::list_workflows_router());
+    router.merge(Server::get_workflow_params_router());
     router.merge(Server::run_router());
     router
 }
@@ -68,7 +73,12 @@ impl ServerHandler for Server {
 
         // Sorted by name, like the macro-generated list:
         // repeated calls must hand the client the same order.
-        let mut tools = vec![search::tool(descriptions), run::tool(descriptions)];
+        let mut tools = vec![
+            list_hosts::tool(descriptions),
+            list_workflows::tool(descriptions),
+            get_workflow_params::tool(descriptions),
+            run::tool(descriptions),
+        ];
         tools.sort_by(|a, b| a.name.cmp(&b.name));
 
         Ok(ListToolsResult {
@@ -96,46 +106,4 @@ fn args_schema<T: JsonSchema + std::any::Any>(
         }
     }
     schema
-}
-
-// An unknown name lists every available name:
-// the number of hosts and workflows is single digit,
-// so listing them beats fuzzy matching, which would quietly run a different workflow.
-fn unknown_host(workflows: &Workflows, name: &str, messages: &Messages) -> String {
-    let names: Vec<&str> = workflows
-        .hosts()
-        .iter()
-        .map(|host| host.name.as_str())
-        .collect();
-    if names.is_empty() {
-        return fill(
-            &messages.tools.unknown_host_without_hosts,
-            &[("name", name)],
-        );
-    }
-    fill(
-        &messages.tools.unknown_host,
-        &[
-            ("name", name),
-            ("names", &names.join(&messages.list_separator)),
-        ],
-    )
-}
-
-fn unknown_workflow(workflows: &Workflows, host: &str, name: &str, messages: &Messages) -> String {
-    let names = workflows.names_of(host);
-    if names.is_empty() {
-        return fill(
-            &messages.tools.unknown_workflow_without_workflows,
-            &[("name", name), ("host", host)],
-        );
-    }
-    fill(
-        &messages.tools.unknown_workflow,
-        &[
-            ("name", name),
-            ("host", host),
-            ("names", &names.join(&messages.list_separator)),
-        ],
-    )
 }

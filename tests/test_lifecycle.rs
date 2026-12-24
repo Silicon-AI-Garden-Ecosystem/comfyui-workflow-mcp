@@ -13,8 +13,8 @@ use common::*;
 
 #[test]
 fn stdout_carries_only_jsonrpc() {
-    let search = call(3, "search", serde_json::json!({}));
-    let session = session(&[INIT, LIST, &search]);
+    let list = call(3, "list_hosts", serde_json::json!({}));
+    let session = session(&[INIT, LIST, &list]);
 
     assert_eq!(
         session.responses.len(),
@@ -35,14 +35,17 @@ fn stdout_carries_only_jsonrpc() {
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
-    assert_eq!(names, ["run", "search"]);
+    assert_eq!(
+        names,
+        ["get_workflow_params", "list_hosts", "list_workflows", "run"]
+    );
 }
 
 #[test]
 fn runs_without_config_file_using_defaults() {
     let dir = tempfile::TempDir::new().unwrap();
-    let search = call(3, "search", serde_json::json!({}));
-    let session = session_in(dir.path(), &[INIT, LIST, &search]);
+    let list = call(3, "list_hosts", serde_json::json!({}));
+    let session = session_in(dir.path(), &[INIT, LIST, &list]);
 
     assert_eq!(ids(&session), [1, 2, 3]);
     // The startup log names the config it read, so a wrong file is visible at a glance.
@@ -102,7 +105,7 @@ fn a_new_workflow_shows_up_without_restarting() {
     exchange(INIT);
     let before = exchange(&call(
         2,
-        "search",
+        "list_workflows",
         serde_json::json!({ "host_name": "local" }),
     ));
     let before: Json = serde_json::from_str(text_of(&before)).unwrap();
@@ -121,7 +124,7 @@ fn a_new_workflow_shows_up_without_restarting() {
 
     let after = exchange(&call(
         3,
-        "search",
+        "list_workflows",
         serde_json::json!({ "host_name": "local" }),
     ));
     let listed: Json = serde_json::from_str(text_of(&after)).unwrap();

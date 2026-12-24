@@ -50,7 +50,9 @@ pub(crate) struct Timings {
 #[derive(Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Descriptions {
-    pub(crate) search_tool: String,
+    pub(crate) list_hosts_tool: String,
+    pub(crate) list_workflows_tool: String,
+    pub(crate) get_workflow_params_tool: String,
     pub(crate) run_tool: String,
     pub(crate) host_name_arg: String,
     pub(crate) workflow_name_arg: String,

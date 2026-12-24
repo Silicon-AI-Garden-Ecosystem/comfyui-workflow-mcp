@@ -1,83 +1,101 @@
-//! Searching is how a model finds out what exists:
-//! first the hosts, then the workflows of one host,
-//! then the parameters of one workflow. Each step stays small,
-//! and the next step is a hint in the answer rather than a paragraph in the tool description.
+//! Discovery answers stay small and point to the next step with a hint:
+//! a model needs one narrow fact at a time, not a manual up front.
 
-use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolResult, Tool};
-use rmcp::schemars;
-use rmcp::schemars::JsonSchema;
-use rmcp::{ErrorData, tool, tool_router};
-use serde::Deserialize;
+use rmcp::model::CallToolResult;
 use serde_json::{Map, Value as Json, json};
 
-use crate::config::{self, Descriptions, Param, ParamType, Workflow, Workflows};
+use crate::config::{self, Descriptions, Messages, Param, ParamType, Workflow, Workflows, fill};
 use crate::core::output::{fail, text};
 
-use super::{Server, args_schema, unknown_host, unknown_workflow};
-
-// The field help is not written here:
-// `list_tools` overwrites the schema descriptions from `[descriptions]`,
-// so the wording has a single source.
-#[derive(Debug, Deserialize, JsonSchema)]
-struct SearchArgs {
-    #[serde(default)]
-    host_name: Option<String>,
-    #[serde(default)]
-    workflow_name: Option<String>,
+pub(crate) fn list_hosts() -> CallToolResult {
+    let loaded = match config::load() {
+        Ok(loaded) => loaded,
+        Err(err) => return fail(err),
+    };
+    text(hosts(&loaded.workflows, &loaded.setting.descriptions))
 }
 
-#[tool_router(router = search_router, vis = "pub(super)")]
-impl Server {
-    #[tool]
-    async fn search(
-        &self,
-        Parameters(args): Parameters<SearchArgs>,
-    ) -> Result<CallToolResult, ErrorData> {
-        let loaded = match config::load() {
-            Ok(loaded) => loaded,
-            Err(err) => return Ok(fail(err)),
-        };
-        let workflows = &loaded.workflows;
-        let descriptions = &loaded.setting.descriptions;
-        let messages = &loaded.setting.messages;
-
-        // A workflow without a host is ambiguous as soon as two hosts share a name, so it
-        // is rejected instead of guessing a host.
-        let Some(host_name) = args.host_name else {
-            if args.workflow_name.is_some() {
-                return Ok(fail(messages.tools.workflow_name_needs_host.clone()));
-            }
-            return Ok(text(hosts(workflows, descriptions)));
-        };
-
-        if workflows.host(&host_name).is_none() {
-            return Ok(fail(unknown_host(workflows, &host_name, messages)));
-        }
-
-        match args.workflow_name {
-            None => Ok(text(host_workflows(workflows, &host_name, descriptions))),
-            Some(workflow_name) => match workflows.get(&host_name, &workflow_name) {
-                Some(workflow) => Ok(text(detail(workflow))),
-                None => Ok(fail(unknown_workflow(
-                    workflows,
-                    &host_name,
-                    &workflow_name,
-                    messages,
-                ))),
-            },
-        }
+pub(crate) fn list_workflows(host_name: &str) -> CallToolResult {
+    let loaded = match config::load() {
+        Ok(loaded) => loaded,
+        Err(err) => return fail(err),
+    };
+    let workflows = &loaded.workflows;
+    if workflows.host(host_name).is_none() {
+        return fail(unknown_host(workflows, host_name, &loaded.setting.messages));
     }
+    text(host_workflows(
+        workflows,
+        host_name,
+        &loaded.setting.descriptions,
+    ))
 }
 
-pub(super) fn tool(descriptions: &Descriptions) -> Tool {
-    Tool::new(
-        "search",
-        descriptions.search_tool.clone(),
-        args_schema::<SearchArgs>(&[
-            ("host_name", &descriptions.host_name_arg),
-            ("workflow_name", &descriptions.workflow_name_arg),
-        ]),
+pub(crate) fn get_workflow_params(host_name: &str, workflow_name: &str) -> CallToolResult {
+    let loaded = match config::load() {
+        Ok(loaded) => loaded,
+        Err(err) => return fail(err),
+    };
+    let workflows = &loaded.workflows;
+    let messages = &loaded.setting.messages;
+    if workflows.host(host_name).is_none() {
+        return fail(unknown_host(workflows, host_name, messages));
+    }
+    let Some(workflow) = workflows.get(host_name, workflow_name) else {
+        return fail(unknown_workflow(
+            workflows,
+            host_name,
+            workflow_name,
+            messages,
+        ));
+    };
+    text(workflow_params(workflow))
+}
+
+// An unknown name lists every available name:
+// the number of hosts and workflows is single digit,
+// so listing them beats fuzzy matching, which would quietly run a different workflow.
+pub(crate) fn unknown_host(workflows: &Workflows, name: &str, messages: &Messages) -> String {
+    let names: Vec<&str> = workflows
+        .hosts()
+        .iter()
+        .map(|host| host.name.as_str())
+        .collect();
+    if names.is_empty() {
+        return fill(
+            &messages.tools.unknown_host_without_hosts,
+            &[("name", name)],
+        );
+    }
+    fill(
+        &messages.tools.unknown_host,
+        &[
+            ("name", name),
+            ("names", &names.join(&messages.list_separator)),
+        ],
+    )
+}
+
+pub(crate) fn unknown_workflow(
+    workflows: &Workflows,
+    host: &str,
+    name: &str,
+    messages: &Messages,
+) -> String {
+    let names = workflows.names_of(host);
+    if names.is_empty() {
+        return fill(
+            &messages.tools.unknown_workflow_without_workflows,
+            &[("name", name), ("host", host)],
+        );
+    }
+    fill(
+        &messages.tools.unknown_workflow,
+        &[
+            ("name", name),
+            ("host", host),
+            ("names", &names.join(&messages.list_separator)),
+        ],
     )
 }
 
@@ -123,9 +141,9 @@ fn host_workflows(workflows: &Workflows, host: &str, descriptions: &Descriptions
     .to_string()
 }
 
-// The shape is fixed by `sim/trace.md` and stays minimal on purpose:
-// fewer fields mean less for a model to copy wrong, and a drawn value is left out.
-fn detail(workflow: &Workflow) -> String {
+// The top level is the parameter map itself:
+// callers already know the host and workflow, and wrapper fields would only add noise.
+fn workflow_params(workflow: &Workflow) -> String {
     let params: Map<String, Json> = workflow
         .manifest
         .params
@@ -133,13 +151,7 @@ fn detail(workflow: &Workflow) -> String {
         .map(|(name, param)| (name.clone(), param_json(param)))
         .collect();
 
-    json!({
-        "host": workflow.host,
-        "name": workflow.name,
-        "description": workflow.description,
-        "params": params,
-    })
-    .to_string()
+    Json::Object(params).to_string()
 }
 
 fn param_json(param: &Param) -> Json {

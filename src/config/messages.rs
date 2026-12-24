@@ -89,7 +89,6 @@ pub(crate) struct ToolMessages {
     pub(crate) unknown_host_without_hosts: String,
     pub(crate) unknown_workflow: String,
     pub(crate) unknown_workflow_without_workflows: String,
-    pub(crate) workflow_name_needs_host: String,
     pub(crate) output_path_empty: String,
     pub(crate) output_path_not_absolute: String,
     pub(crate) timeout_must_be_positive: String,
@@ -146,11 +145,6 @@ mod tests {
 
     #[test]
     fn the_builtin_table_parses() {
-        assert!(
-            builtin()
-                .tools
-                .workflow_name_needs_host
-                .contains("host_name")
-        );
+        assert!(builtin().tools.unknown_host.contains("{name}"));
     }
 }

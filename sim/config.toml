@@ -17,13 +17,12 @@ timeout_seconds = 300
 poll_interval_ms = 1000
 
 [descriptions]
-search_tool = """With no arguments, list the hosts. \
-With the `host_name` parameter, list that host's workflows. \
-With the `host_name` and `workflow_name` parameters, show the parameters of that workflow.
-"""
+list_hosts_tool = "List configured hosts. Use `list_workflows` with a host name to list that host's workflows."
+list_workflows_tool = "List workflows on a host. Use `get_workflow_params` with `host_name` and `workflow_name` to view a workflow's parameters."
+get_workflow_params_tool = "Return a workflow's parameter schemas as a JSON object mapping parameter names to schemas."
 run_tool = """
 Run a workflow on a host and report this run's output directory, the files actually present there, and any errors. \
-Use `search` to discover workflows and their parameter schemas. \
+Use `list_hosts`, `list_workflows`, and `get_workflow_params` to discover hosts, workflows, and their parameter schemas. \
 To reuse a previous run, pass its `recipe.json` as `recipe_file` and supply only changed arguments; explicit arguments override recipe fields, which override configured defaults. \
 Each run directory contains `recipe.json` (effective inputs) and `workflow.json` (the resolved prompt).
 """
@@ -33,8 +32,8 @@ params_arg = "Optional workflow parameters; explicit keys override matching reci
 output_path_arg = "Optional output root directory (absolute or starting with ~/); each run still gets its own subdirectory."
 timeout_seconds_arg = "Optional per-run timeout in seconds (greater than 0); defaults to the configured timeout."
 recipe_file_arg = "Optional path to a JSON recipe, such as an earlier run's recipe.json, supplying any run argument except recipe_file; params in a recipe merge under explicit params. Must be absolute or start with ~/."
-hint_hosts = "Pass the `host_name` parameter to list the workflows of that host."
-hint_workflows = "Pass the `host_name` and `workflow_name` parameters to see the parameters needed to run that workflow."
+hint_hosts = "Pass a host name to `list_workflows` to list that host's workflows."
+hint_workflows = "Pass `host_name` and `workflow_name` to `get_workflow_params` to see the parameters needed to run that workflow."
 
 # Every word a tool can return: errors, hints, list punctuation.
 # `{}` placeholders are filled from the code.
@@ -96,7 +95,6 @@ unknown_host = 'unknown host "{name}". Available: {names}'
 unknown_host_without_hosts = 'unknown host "{name}": no hosts are configured'
 unknown_workflow = 'unknown workflow "{name}" on host "{host}". Available: {names}'
 unknown_workflow_without_workflows = 'unknown workflow "{name}": host "{host}" has no workflows'
-workflow_name_needs_host = "workflow_name needs host_name"
 output_path_empty = "output_path is empty"
 output_path_not_absolute = "output_path must be absolute or start with ~: {raw}"
 timeout_must_be_positive = "timeout_seconds must be greater than 0: {value}"
