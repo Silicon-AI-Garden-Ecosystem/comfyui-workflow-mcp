@@ -7,8 +7,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value as Json};
 
 use crate::config::Descriptions;
-use crate::core::output::with_run_output_schema;
-use crate::core::run_workflow::{self, RunRequest};
+use crate::core::{RunRequest, execute, with_run_output_schema};
 
 use super::{Server, args_schema};
 
@@ -48,7 +47,7 @@ impl Server {
         &self,
         Parameters(args): Parameters<RunArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(run_workflow::execute(args.into()).await)
+        Ok(execute(args.into()).await)
     }
 }
 

@@ -15,19 +15,19 @@ use crate::core::home;
 // Large enough for any realistic workflow input, small enough that a mistaken file cannot
 // be loaded into memory without bound.
 const MAX_BYTES: u64 = 1024 * 1024;
-pub(crate) const SNAPSHOT_NAME: &str = "recipe.json";
+pub(super) const SNAPSHOT_NAME: &str = "recipe.json";
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct Recipe {
-    pub(crate) host_name: Option<String>,
-    pub(crate) workflow_name: Option<String>,
-    pub(crate) params: Map<String, Json>,
-    pub(crate) output_path: Option<String>,
-    pub(crate) timeout_seconds: Option<u64>,
+pub(super) struct Recipe {
+    pub(super) host_name: Option<String>,
+    pub(super) workflow_name: Option<String>,
+    pub(super) params: Map<String, Json>,
+    pub(super) output_path: Option<String>,
+    pub(super) timeout_seconds: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum RecipeError {
+pub(super) enum RecipeError {
     NotAbsolute { raw: String },
     NotFound { path: String },
     NotAFile { path: String },
@@ -37,7 +37,7 @@ pub(crate) enum RecipeError {
 }
 
 impl RecipeError {
-    pub(crate) fn render(&self, messages: &Messages) -> String {
+    pub(super) fn render(&self, messages: &Messages) -> String {
         let recipe = &messages.recipe;
         match self {
             Self::NotAbsolute { raw } => fill(&recipe.not_absolute, &[("raw", raw)]),
@@ -94,17 +94,14 @@ impl From<RawRecipe> for Recipe {
     }
 }
 
-pub(crate) fn load(raw: &str) -> Result<Recipe, RecipeError> {
+pub(super) fn load(raw: &str) -> Result<Recipe, RecipeError> {
     load_in(raw, &home::dir())
 }
 
 fn load_in(raw: &str, home: &Path) -> Result<Recipe, RecipeError> {
-    let path = home::expand_tilde(raw, home);
-    if !path.is_absolute() {
-        return Err(RecipeError::NotAbsolute {
-            raw: raw.to_string(),
-        });
-    }
+    let path = home::local_path(raw, home).ok_or_else(|| RecipeError::NotAbsolute {
+        raw: raw.to_string(),
+    })?;
 
     let path_text = path.display().to_string();
     let metadata = std::fs::metadata(&path).map_err(|err| match err.kind() {
@@ -148,7 +145,7 @@ fn load_in(raw: &str, home: &Path) -> Result<Recipe, RecipeError> {
     Ok(raw.into())
 }
 
-pub(crate) fn merge_params(
+pub(super) fn merge_params(
     base: &Map<String, Json>,
     overrides: Option<&Map<String, Json>>,
 ) -> Map<String, Json> {
@@ -183,7 +180,7 @@ struct Snapshot<'a> {
     timeout_seconds: u64,
 }
 
-pub(crate) fn snapshot_json(
+pub(super) fn snapshot_json(
     host_name: &str,
     workflow_name: &str,
     params: &Map<String, Json>,

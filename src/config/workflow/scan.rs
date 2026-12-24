@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use serde_json::Value as Json;
 
 use crate::config::Host;
+use crate::config::Manifest;
 use crate::config::error::LoadError;
-use crate::config::manifest::Manifest;
 use crate::config::validate_name;
 
 use super::Workflow;
@@ -24,8 +24,7 @@ pub(super) fn scan_root(
         return Ok(());
     };
 
-    let known: std::collections::BTreeSet<&str> =
-        hosts.iter().map(|host| host.name.as_str()).collect();
+    let known: BTreeSet<&str> = hosts.iter().map(|host| host.name.as_str()).collect();
     for entry in entries {
         let entry = match entry {
             Ok(entry) => entry,

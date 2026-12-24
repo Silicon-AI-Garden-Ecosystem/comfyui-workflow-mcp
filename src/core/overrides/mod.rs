@@ -5,7 +5,7 @@
 
 use serde_json::{Map, Number, Value as Json};
 
-use crate::config::manifest::{
+use crate::config::{
     HookWhen, Manifest, Param, ParamType, is_integer, is_leaf_scalar, json_kind, pointer,
 };
 use crate::core::error::ParamError;

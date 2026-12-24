@@ -1,4 +1,4 @@
-use super::*;
+use super::HookWhen;
 use crate::config::manifest::test_support::*;
 use serde_json::json;
 
@@ -188,7 +188,7 @@ fn default_must_be_inside_range_and_enum() {
 #[test]
 fn a_hook_is_parsed_from_the_sample() {
     let m = parse(include_str!(
-        "../../../../sim/workflows/local/image_qwen_image_2_1_image_edit.toml"
+        "../../../sim/workflows/local/image_qwen_image_2_1_image_edit.toml"
     ))
     .unwrap();
     let image2 = &m.params["image_2"];

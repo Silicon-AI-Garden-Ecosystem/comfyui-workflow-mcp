@@ -11,6 +11,9 @@ use crate::config::error::LoadError;
 
 use super::Host;
 use super::manifest::Manifest;
+use scan::{load_pair, pairs, scan_root};
+
+mod scan;
 
 /// A workflow is `<name>.json` plus `<name>.toml`:
 /// the JSON stays as ComfyUI exports it, the TOML is the parameter contract.
@@ -115,10 +118,6 @@ pub(super) fn load(dir: &Path, hosts: &[Host]) -> Workflows {
     }
     workflows
 }
-
-mod scan;
-
-use scan::{load_pair, pairs, scan_root};
 
 #[cfg(test)]
 mod tests;

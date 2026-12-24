@@ -266,7 +266,7 @@ impl ComfyError {
         }
     }
 
-    pub(crate) fn render(&self, messages: &Messages) -> String {
+    pub(super) fn render(&self, messages: &Messages) -> String {
         let comfy = &messages.comfy;
         match self {
             Self::Transport { url, detail } => {

@@ -8,7 +8,11 @@ use crate::config::error::LoadError;
 impl Manifest {
     /// Every problem is collected so one round reports them all;
     /// the spans are gone here, so these errors carry the file but no line.
-    pub(crate) fn validate(&self, json: &Json, path: &Path) -> Result<(), Vec<LoadError>> {
+    pub(in crate::config) fn validate(
+        &self,
+        json: &Json,
+        path: &Path,
+    ) -> Result<(), Vec<LoadError>> {
         let at = LoadError::at_file(path);
         let mut errors = Vec::new();
 

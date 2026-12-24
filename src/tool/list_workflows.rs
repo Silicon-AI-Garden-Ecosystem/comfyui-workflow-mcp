@@ -6,7 +6,7 @@ use rmcp::{ErrorData, tool, tool_router};
 use serde::Deserialize;
 
 use crate::config::Descriptions;
-use crate::core::discovery;
+use crate::core::list_workflows as core_list_workflows;
 
 use super::{Server, args_schema};
 
@@ -22,7 +22,7 @@ impl Server {
         &self,
         Parameters(args): Parameters<ListWorkflowsArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(discovery::list_workflows(&args.host_name))
+        Ok(core_list_workflows(&args.host_name))
     }
 }
 

@@ -11,19 +11,19 @@ use serde_json::Value as Json;
 
 use crate::core::result::RunOutput;
 
-pub(crate) fn text(body: impl Into<String>) -> CallToolResult {
+pub(super) fn text(body: impl Into<String>) -> CallToolResult {
     CallToolResult::success(vec![ContentBlock::text(body.into())])
 }
 
-pub(crate) fn fail(body: impl Into<String>) -> CallToolResult {
+pub(super) fn fail(body: impl Into<String>) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(body.into())])
 }
 
-pub(crate) fn run_success(output: &RunOutput) -> CallToolResult {
+pub(super) fn run_success(output: &RunOutput) -> CallToolResult {
     with_structured(text(output.dir.display().to_string()), Some(output), &[])
 }
 
-pub(crate) fn run_failure(
+pub(super) fn run_failure(
     errors: Vec<String>,
     output: Option<&RunOutput>,
     separator: &str,

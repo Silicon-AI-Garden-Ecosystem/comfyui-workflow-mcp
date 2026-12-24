@@ -6,7 +6,7 @@ use rmcp::{ErrorData, tool, tool_router};
 use serde::Deserialize;
 
 use crate::config::Descriptions;
-use crate::core::discovery;
+use crate::core::get_workflow_params as core_get_workflow_params;
 
 use super::{Server, args_schema};
 
@@ -23,7 +23,7 @@ impl Server {
         &self,
         Parameters(args): Parameters<GetWorkflowParamsArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(discovery::get_workflow_params(
+        Ok(core_get_workflow_params(
             &args.host_name,
             &args.workflow_name,
         ))

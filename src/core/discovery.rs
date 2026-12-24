@@ -55,7 +55,7 @@ pub(crate) fn get_workflow_params(host_name: &str, workflow_name: &str) -> CallT
 // An unknown name lists every available name:
 // the number of hosts and workflows is single digit,
 // so listing them beats fuzzy matching, which would quietly run a different workflow.
-pub(crate) fn unknown_host(workflows: &Workflows, name: &str, messages: &Messages) -> String {
+pub(super) fn unknown_host(workflows: &Workflows, name: &str, messages: &Messages) -> String {
     let names: Vec<&str> = workflows
         .hosts()
         .iter()
@@ -76,7 +76,7 @@ pub(crate) fn unknown_host(workflows: &Workflows, name: &str, messages: &Message
     )
 }
 
-pub(crate) fn unknown_workflow(
+pub(super) fn unknown_workflow(
     workflows: &Workflows,
     host: &str,
     name: &str,

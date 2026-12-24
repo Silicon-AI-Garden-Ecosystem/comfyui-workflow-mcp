@@ -4,14 +4,23 @@
 mod builtin;
 mod env;
 mod error;
-pub(crate) mod manifest;
+mod manifest;
 mod messages;
 mod setting;
 mod workflow;
 
-pub(crate) use builtin::{descriptions as builtin_descriptions, messages as builtin_messages};
+#[cfg(test)]
+mod setting_tests;
+
+use builtin::messages as builtin_messages;
+
+pub(crate) use builtin::descriptions as builtin_descriptions;
 pub(crate) use env::{Host, parse_base_url};
-pub(crate) use manifest::{Param, ParamType};
+#[cfg(test)]
+pub(crate) use manifest::{Hook, HookSet};
+pub(crate) use manifest::{
+    HookWhen, Manifest, Param, ParamType, is_integer, is_leaf_scalar, json_kind, pointer,
+};
 pub(crate) use messages::{Messages, builtin, fill};
 pub(crate) use setting::{Descriptions, LogLevel, Setting};
 pub(crate) use workflow::{Workflow, Workflows};
@@ -35,7 +44,7 @@ fn combine(setting: Setting) -> Result<Config, String> {
 // Host names become directory names, workflow names come from file names:
 // both must be a single path component,
 // and enforcing it here keeps "look up by name" from ever becoming "build a path from a name".
-pub(crate) fn validate_name(kind: &str, name: &str) -> Result<(), String> {
+fn validate_name(kind: &str, name: &str) -> Result<(), String> {
     if name.is_empty() {
         return Err(format!("{kind} name is empty"));
     }

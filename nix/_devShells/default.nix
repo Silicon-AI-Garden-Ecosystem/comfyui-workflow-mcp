@@ -33,6 +33,7 @@ pkgs.mkShell {
     dprint
     just
     just-lsp
+    mcp-nixos
     nixd
     nixfmt
     nixfmt-tree

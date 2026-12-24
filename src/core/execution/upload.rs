@@ -71,11 +71,10 @@ pub(super) async fn upload_files(
 
     let stored_by_name: HashMap<String, String> = uploaded.into_iter().collect();
     let (named, missing) = attach_names(located, &stored_by_name, messages);
-    failures.extend(missing);
-    if failures.is_empty() {
+    if missing.is_empty() {
         Ok(named)
     } else {
-        Err(RunError::Multiple(failures))
+        Err(RunError::Multiple(missing))
     }
 }
 
@@ -89,15 +88,10 @@ async fn locate_files(
     let mut path_indices: HashMap<String, usize> = HashMap::new();
     let mut slot_paths = Vec::with_capacity(files.len());
     for slot in files {
-        let index = match path_indices.get(&slot.path) {
-            Some(&index) => index,
-            None => {
-                let index = unique_paths.len();
-                path_indices.insert(slot.path.clone(), index);
-                unique_paths.push(slot.path.clone());
-                index
-            }
-        };
+        let index = *path_indices.entry(slot.path.clone()).or_insert_with(|| {
+            unique_paths.push(slot.path.clone());
+            unique_paths.len() - 1
+        });
         slot_paths.push(index);
     }
 

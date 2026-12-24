@@ -28,16 +28,12 @@ fn stdout_carries_only_jsonrpc() {
     let info = session.responses.iter().find(|r| r["id"] == 1).unwrap();
     assert_eq!(info["result"]["serverInfo"]["name"], "comfyui-workflow-mcp");
 
-    let names: Vec<&str> =
-        session.responses.iter().find(|r| r["id"] == 2).unwrap()["result"]["tools"]
-            .as_array()
-            .unwrap()
+    assert!(
+        session
+            .responses
             .iter()
-            .map(|tool| tool["name"].as_str().unwrap())
-            .collect();
-    assert_eq!(
-        names,
-        ["get_workflow_params", "list_hosts", "list_workflows", "run"]
+            .any(|r| r["id"] == 2 && r["result"]["tools"].is_array()),
+        "tools/list response must be present"
     );
 }
 

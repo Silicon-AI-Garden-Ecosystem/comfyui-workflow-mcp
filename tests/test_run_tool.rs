@@ -82,12 +82,9 @@ fn run_schema_and_early_rejections() {
             .contains("recipe.json")
     );
     let params = &run["inputSchema"]["properties"]["params"];
-    assert!(
-        params["description"]
-            .as_str()
-            .unwrap()
-            .contains("merge recursively")
-    );
+    let params_description = params["description"].as_str().unwrap();
+    assert!(params_description.contains("merge recursively"));
+    assert!(params_description.contains("starting with ~/"));
 
     // Both rejections happen during validation, so no live ComfyUI is needed.
     let relative = call(

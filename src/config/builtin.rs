@@ -14,7 +14,7 @@ fn setting() -> &'static Setting {
     BUILTIN.get_or_init(|| toml::from_str(CONFIG_TOML).expect("sim/config.toml must parse"))
 }
 
-pub(crate) fn messages() -> &'static Messages {
+pub(super) fn messages() -> &'static Messages {
     &setting().messages
 }
 

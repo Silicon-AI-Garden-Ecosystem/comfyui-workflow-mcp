@@ -16,14 +16,17 @@ use crate::core::comfy::{self, Client};
 use crate::core::error::{ComfyError, RunError, Stage};
 use crate::core::overrides;
 use crate::core::recipe;
-use crate::core::result::{RunFailure, RunOutput, create_run_dir};
+use crate::core::result::{RunFailure, RunOutput, WORKFLOW_NAME, create_run_dir};
 
 mod download;
 mod upload;
 
+#[cfg(test)]
+mod download_tests;
+
 /// Returns the directory and the files actually present there:
 /// drawn values stay in the artifacts, not in the response.
-pub(crate) async fn execute(
+pub(super) async fn execute(
     client: &Client,
     workflow: &Workflow,
     params: &Map<String, Json>,
@@ -262,7 +265,7 @@ fn write_recipe(
 }
 
 fn write_workflow(dir: &Path, prompt: &Json) -> Result<(), RunError> {
-    let path = dir.join("workflow.json");
+    let path = dir.join(WORKFLOW_NAME);
     let bytes = serde_json::to_vec_pretty(prompt).map_err(|err| RunError::io(path.clone(), err))?;
     std::fs::write(&path, bytes).map_err(|err| RunError::io(path, err))
 }

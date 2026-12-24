@@ -15,8 +15,10 @@ use crate::config::Messages;
 use crate::core::error::{ComfyError, ParamError, RunError};
 use crate::core::recipe;
 
+pub(super) const WORKFLOW_NAME: &str = "workflow.json";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RunOutput {
+pub(super) struct RunOutput {
     pub(super) dir: PathBuf,
     pub(super) files: Vec<String>,
 }
@@ -38,7 +40,7 @@ impl RunOutput {
         files.sort_by(|left, right| {
             let rank = |name: &str| match name {
                 name if name == recipe::SNAPSHOT_NAME => 0,
-                "workflow.json" => 1,
+                WORKFLOW_NAME => 1,
                 _ => 2,
             };
             rank(left).cmp(&rank(right)).then_with(|| left.cmp(right))
@@ -51,7 +53,7 @@ impl RunOutput {
 }
 
 #[derive(Debug)]
-pub(crate) struct RunFailure {
+pub(super) struct RunFailure {
     error: RunError,
     output: Option<RunOutput>,
 }
@@ -71,11 +73,11 @@ impl RunFailure {
         }
     }
 
-    pub(crate) fn render_errors(&self, messages: &Messages) -> Vec<String> {
+    pub(super) fn render_errors(&self, messages: &Messages) -> Vec<String> {
         self.error.render_errors(messages)
     }
 
-    pub(crate) fn output(&self) -> Option<&RunOutput> {
+    pub(super) fn output(&self) -> Option<&RunOutput> {
         self.output.as_ref()
     }
 }

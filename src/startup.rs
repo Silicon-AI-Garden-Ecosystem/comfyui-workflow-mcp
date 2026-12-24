@@ -8,9 +8,9 @@ use std::process::ExitCode;
 use tracing::{Level, debug, enabled, error, info, warn};
 
 use crate::config;
-use crate::core::{comfy, logging};
+use crate::core::{Client, init_logging};
 
-pub async fn run() -> ExitCode {
+pub(crate) async fn run() -> ExitCode {
     let config = match config::load() {
         Ok(config) => config,
         Err(err) => {
@@ -20,7 +20,7 @@ pub async fn run() -> ExitCode {
         }
     };
     let setting = &config.setting;
-    logging::init(&setting.paths.logs_dir, setting.log_level.into());
+    init_logging(&setting.paths.logs_dir, setting.log_level.into());
 
     // The configuration path is fixed, so the log names it once instead of tagging every value.
     info!("config           $XDG_CONFIG_HOME/comfyui-workflow-mcp/config.toml");
@@ -36,7 +36,7 @@ pub async fn run() -> ExitCode {
     // The debug probe tells a wrong address apart from wrong workflow parameters.
     if enabled!(Level::DEBUG) {
         for host in config.workflows.hosts() {
-            match comfy::Client::new(&host.base_url) {
+            match Client::new(&host.base_url) {
                 Ok(client) => match client.system_stats().await {
                     Ok(version) => {
                         debug!(

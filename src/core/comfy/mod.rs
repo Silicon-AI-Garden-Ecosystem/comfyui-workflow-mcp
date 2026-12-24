@@ -10,6 +10,9 @@ use crate::core::error::{ComfyError, Stage, preview_body};
 
 mod client;
 
+#[cfg(test)]
+mod client_tests;
+
 pub(crate) use client::Client;
 
 #[derive(Debug, Clone, PartialEq)]

@@ -26,7 +26,9 @@ fn identify(raw: &str) -> Result<String, FileError> {
 }
 
 fn locate_in(raw: &str, home: &Path) -> Result<(PathBuf, String), FileError> {
-    let path = expand(raw, home)?;
+    let path = home::local_path(raw, home).ok_or_else(|| FileError::NotAbsolute {
+        raw: raw.to_string(),
+    })?;
     let metadata = std::fs::metadata(&path).map_err(|err| match err.kind() {
         std::io::ErrorKind::NotFound => FileError::NotFound {
             path: path.display().to_string(),
@@ -49,16 +51,6 @@ fn locate_in(raw: &str, home: &Path) -> Result<(PathBuf, String), FileError> {
 #[cfg(test)]
 fn identify_in(raw: &str, home: &Path) -> Result<String, FileError> {
     locate_in(raw, home).map(|(_, name)| name)
-}
-
-fn expand(raw: &str, home: &Path) -> Result<PathBuf, FileError> {
-    let path = crate::core::home::expand_tilde(raw, home);
-    if !path.is_absolute() {
-        return Err(FileError::NotAbsolute {
-            raw: raw.to_string(),
-        });
-    }
-    Ok(path)
 }
 
 fn extension(path: &Path) -> Result<String, FileError> {

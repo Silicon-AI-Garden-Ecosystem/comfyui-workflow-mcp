@@ -4,7 +4,7 @@
 # Must be one of trace/debug/info/warn/error
 log_level = "info"
 
-# ${XDG_*} is expanded, falling back to the ~/.local/... default when the variable is unset.
+# ${VAR} is expanded, with ${VAR:-fallback} when the variable is unset.
 # Relative paths in a user config resolve against the directory of the file that declares them.
 [paths]
 env_file = "${XDG_DATA_HOME:-~/.local/share}/comfyui-workflow-mcp/env.toml"
@@ -28,7 +28,7 @@ Each run directory contains `recipe.json` (effective inputs) and `workflow.json`
 """
 host_name_arg = "The host name parameter; it must match the original exactly and is case-sensitive."
 workflow_name_arg = "The workflow name parameter on that host; it must match the original exactly and is case-sensitive."
-params_arg = "Optional workflow parameters; explicit keys override matching recipe params. Nested objects merge recursively; arrays and scalars replace the recipe value."
+params_arg = "Optional workflow parameters; explicit keys override matching recipe params. Nested objects merge recursively; arrays and scalars replace the recipe value. File parameters take an absolute path or a path starting with ~/."
 output_path_arg = "Optional output root directory (absolute or starting with ~/); each run still gets its own subdirectory."
 timeout_seconds_arg = "Optional per-run timeout in seconds (greater than 0); defaults to the configured timeout."
 recipe_file_arg = "Optional path to a JSON recipe, such as an earlier run's recipe.json, supplying any run argument except recipe_file; params in a recipe merge under explicit params. Must be absolute or start with ~/."

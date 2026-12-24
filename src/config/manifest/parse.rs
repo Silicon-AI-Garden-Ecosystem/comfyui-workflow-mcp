@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::Path;
 
@@ -5,16 +6,13 @@ use serde::Deserialize;
 use serde_json::Value as Json;
 use toml::Spanned;
 
-use super::*;
+use super::Manifest;
+use super::hooks::validate_hook_targets;
+use super::param::parse_param;
 use crate::config::error::LoadError;
 
-mod hooks;
-mod param;
-
-use param::parse_param;
-
 impl Manifest {
-    pub(crate) fn parse(text: &str, path: &Path) -> Result<Self, LoadError> {
+    pub(in crate::config) fn parse(text: &str, path: &Path) -> Result<Self, LoadError> {
         let src = Source::new(text, path);
         let raw: RawManifest = toml::from_str(text).map_err(|err| match err.span() {
             Some(span) => src.at(span, err.message()),
@@ -39,50 +37,7 @@ impl Manifest {
     }
 }
 
-// A hook may not touch a parameter's own target,
-// and a `set` may not live inside a path the same hook removes:
-// both would make the outcome depend on the order the edits happen to run in.
-fn validate_hook_targets(
-    params: &BTreeMap<String, Param>,
-    config_path: &Path,
-) -> Result<(), LoadError> {
-    for (name, param) in params {
-        for hook in &param.hooks {
-            for removed in &hook.remove {
-                for set in &hook.set {
-                    if set.target.starts_with(removed.as_slice()) {
-                        return Err(LoadError::new(
-                            LoadError::at_file(config_path),
-                            format!(
-                                "params.{name}.hook sets {} inside the removed {}; split them into two hooks",
-                                pointer(&set.target),
-                                pointer(removed)
-                            ),
-                        ));
-                    }
-                }
-            }
-            let touched = hook.remove.iter().chain(hook.set.iter().map(|s| &s.target));
-            for touched_path in touched {
-                if let Some((other, _)) = params
-                    .iter()
-                    .find(|(_, p)| p.target.starts_with(touched_path.as_slice()))
-                {
-                    return Err(LoadError::new(
-                        LoadError::at_file(config_path),
-                        format!(
-                            "params.{name}.hook touches {} which contains params.{other}'s target",
-                            pointer(touched_path)
-                        ),
-                    ));
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-struct Source<'a> {
+pub(super) struct Source<'a> {
     path: &'a Path,
     starts: Vec<usize>,
 }
@@ -106,7 +61,11 @@ impl<'a> Source<'a> {
         }
     }
 
-    fn at(&self, span: impl Into<Range<usize>>, message: impl Into<String>) -> LoadError {
+    pub(super) fn at(
+        &self,
+        span: impl Into<Range<usize>>,
+        message: impl Into<String>,
+    ) -> LoadError {
         let span = span.into();
         LoadError::new(
             LoadError::at_line(self.path, self.line(span.start)),
@@ -125,40 +84,40 @@ struct RawManifest {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawParam {
-    target: Spanned<Vec<Spanned<String>>>,
+pub(super) struct RawParam {
+    pub(super) target: Spanned<Vec<Spanned<String>>>,
     #[serde(rename = "type")]
-    ty: Spanned<String>,
+    pub(super) ty: Spanned<String>,
     #[serde(default)]
-    default: Option<Spanned<Json>>,
+    pub(super) default: Option<Spanned<Json>>,
     #[serde(default)]
-    range: Option<Spanned<Vec<Spanned<Json>>>>,
+    pub(super) range: Option<Spanned<Vec<Spanned<Json>>>>,
     #[serde(default, rename = "enum")]
-    values: Option<Spanned<Vec<Spanned<Json>>>>,
+    pub(super) values: Option<Spanned<Vec<Spanned<Json>>>>,
     #[serde(default)]
-    description: Option<Spanned<String>>,
+    pub(super) description: Option<Spanned<String>>,
     #[serde(default)]
-    hook: Vec<Spanned<RawHook>>,
+    pub(super) hook: Vec<Spanned<RawHook>>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawHook {
-    when: Spanned<String>,
+pub(super) struct RawHook {
+    pub(super) when: Spanned<String>,
     #[serde(default)]
-    remove: Vec<Spanned<Vec<Spanned<String>>>>,
+    pub(super) remove: Vec<Spanned<Vec<Spanned<String>>>>,
     #[serde(default)]
-    set: Vec<Spanned<RawHookSet>>,
+    pub(super) set: Vec<Spanned<RawHookSet>>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RawHookSet {
-    target: Spanned<Vec<Spanned<String>>>,
-    value: Spanned<Json>,
+pub(super) struct RawHookSet {
+    pub(super) target: Spanned<Vec<Spanned<String>>>,
+    pub(super) value: Spanned<Json>,
 }
 
-fn path_segments(
+pub(super) fn path_segments(
     src: &Source<'_>,
     name: &str,
     field: &str,
@@ -182,6 +141,3 @@ fn path_segments(
     }
     Ok(out)
 }
-
-#[cfg(test)]
-mod tests;

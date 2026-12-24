@@ -1,15 +1,22 @@
-pub(crate) mod comfy;
-pub(crate) mod discovery;
+mod comfy;
+mod discovery;
 mod error;
-pub(crate) mod execution;
+mod execution;
 mod file;
-pub(crate) mod home;
-pub(crate) mod logging;
-pub(crate) mod output;
+mod home;
+mod logging;
+mod output;
 mod overrides;
-pub(crate) mod recipe;
+mod recipe;
 mod result;
 mod retry;
-pub(crate) mod run_workflow;
+mod run_workflow;
+
 #[cfg(test)]
 mod test_support;
+
+pub(crate) use comfy::Client;
+pub(crate) use discovery::{get_workflow_params, list_hosts, list_workflows};
+pub(crate) use logging::init as init_logging;
+pub(crate) use output::with_run_output_schema;
+pub(crate) use run_workflow::{RunRequest, execute};

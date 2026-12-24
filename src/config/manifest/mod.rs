@@ -8,8 +8,13 @@ use std::collections::BTreeMap;
 
 use serde_json::Value as Json;
 
+mod hooks;
+mod param;
 mod parse;
 mod validate;
+
+#[cfg(test)]
+mod parse_tests;
 
 /// The reserved `default` value:
 /// the server draws this run's value from `range` / `enum`,

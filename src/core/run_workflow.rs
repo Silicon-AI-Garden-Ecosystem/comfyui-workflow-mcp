@@ -167,9 +167,6 @@ fn missing_arg(key: &str, messages: &Messages) -> String {
     fill(&messages.tools.missing_arg, &[("key", key)])
 }
 
-// Only an absolute path or `~/` is accepted:
-// the server's cwd is chosen by whoever spawned it,
-// so a relative path would land somewhere different for every agent.
 fn output_root(
     raw: Option<&str>,
     default_root: &Path,
@@ -184,15 +181,8 @@ fn output_root(
         return Err(messages.tools.output_path_empty.clone());
     }
 
-    let path = home::expand_tilde(raw, home);
-
-    if !path.is_absolute() {
-        return Err(fill(
-            &messages.tools.output_path_not_absolute,
-            &[("raw", raw)],
-        ));
-    }
-    Ok(path)
+    home::local_path(raw, home)
+        .ok_or_else(|| fill(&messages.tools.output_path_not_absolute, &[("raw", raw)]))
 }
 
 #[cfg(test)]

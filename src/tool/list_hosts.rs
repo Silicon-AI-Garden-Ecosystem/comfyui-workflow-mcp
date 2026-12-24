@@ -6,7 +6,7 @@ use rmcp::{ErrorData, tool, tool_router};
 use serde::Deserialize;
 
 use crate::config::Descriptions;
-use crate::core::discovery;
+use crate::core::list_hosts as core_list_hosts;
 
 use super::{Server, args_schema};
 
@@ -20,7 +20,7 @@ impl Server {
         &self,
         Parameters(_args): Parameters<ListHostsArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(discovery::list_hosts())
+        Ok(core_list_hosts())
     }
 }
 

@@ -1,5 +1,5 @@
 use super::*;
-use crate::config::manifest::{Hook, HookSet, HookWhen, Param};
+use crate::config::{Hook, HookSet, HookWhen, Param};
 use serde_json::json;
 
 fn param(target: &[&str], ty: ParamType) -> Param {
