@@ -22,7 +22,7 @@ With the `host_name` parameter, list that host's workflows. \
 With the `host_name` and `workflow_name` parameters, show the parameters of that workflow.
 """
 run_tool = """
-Run a workflow on a host and return the absolute path of this run's output directory. \
+Run a workflow on a host and report this run's output directory, the files actually present there, and any errors. \
 Use `search` to discover workflows and their parameter schemas. \
 To reuse a previous run, pass its `recipe.json` as `recipe_file` and supply only changed arguments; explicit arguments override recipe fields, which override configured defaults. \
 Each run directory contains `recipe.json` (effective inputs) and `workflow.json` (the resolved prompt).

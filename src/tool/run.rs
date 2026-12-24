@@ -1,5 +1,5 @@
 //! Running is one submission and one directory of artifacts:
-//! the tool answers with the directory and each expected output's status,
+//! the tool answers with the directory, the files actually present and any errors,
 //! while the caller knows what it sent and the artifacts carry the values.
 
 use std::path::{Path, PathBuf};
@@ -17,7 +17,7 @@ use crate::config::{self, Descriptions, Messages, fill};
 use crate::core::comfy::Client;
 use crate::core::execution;
 use crate::core::home;
-use crate::core::output::{fail, run_failure, run_success, with_run_output_schema};
+use crate::core::output::{run_failure, run_success, with_run_output_schema};
 use crate::core::recipe;
 
 use super::{Server, args_schema, unknown_host, unknown_workflow};
@@ -47,7 +47,7 @@ impl Server {
     ) -> Result<CallToolResult, ErrorData> {
         let loaded = match config::load() {
             Ok(loaded) => loaded,
-            Err(err) => return Ok(fail(err)),
+            Err(err) => return Ok(run_failure(vec![err], None, "\n")),
         };
 
         let messages = &loaded.setting.messages;
@@ -62,7 +62,13 @@ impl Server {
         let recipe = match recipe_file.as_deref() {
             Some(raw) => match recipe::load(raw) {
                 Ok(recipe) => recipe,
-                Err(err) => return Ok(fail(err.render(messages))),
+                Err(err) => {
+                    return Ok(run_failure(
+                        vec![err.render(messages)],
+                        None,
+                        &messages.run.multiple_separator,
+                    ));
+                }
             },
             None => recipe::Recipe::default(),
         };
@@ -74,23 +80,37 @@ impl Server {
             timeout_seconds: recipe_timeout,
         } = recipe;
 
-        let Some(host_name) = host_name.or(recipe_host) else {
-            return Ok(fail(missing_arg("host_name", messages)));
-        };
-        let Some(workflow_name) = workflow_name.or(recipe_workflow) else {
-            return Ok(fail(missing_arg("workflow_name", messages)));
-        };
+        let (host_name, workflow_name) =
+            match (host_name.or(recipe_host), workflow_name.or(recipe_workflow)) {
+                (Some(host_name), Some(workflow_name)) => (host_name, workflow_name),
+                (host_name, workflow_name) => {
+                    let mut errors = Vec::new();
+                    if host_name.is_none() {
+                        errors.push(missing_arg("host_name", messages));
+                    }
+                    if workflow_name.is_none() {
+                        errors.push(missing_arg("workflow_name", messages));
+                    }
+                    return Ok(run_failure(errors, None, &messages.run.multiple_separator));
+                }
+            };
 
         let Some(host) = loaded.workflows.host(&host_name) else {
-            return Ok(fail(unknown_host(&loaded.workflows, &host_name, messages)));
+            return Ok(preflight_failure(
+                vec![unknown_host(&loaded.workflows, &host_name, messages)],
+                messages,
+            ));
         };
         let Some(workflow) = loaded.workflows.get(&host_name, &workflow_name) else {
-            return Ok(fail(unknown_workflow(
-                &loaded.workflows,
-                &host_name,
-                &workflow_name,
+            return Ok(preflight_failure(
+                vec![unknown_workflow(
+                    &loaded.workflows,
+                    &host_name,
+                    &workflow_name,
+                    messages,
+                )],
                 messages,
-            )));
+            ));
         };
 
         // The TLS backend follows the URL scheme,
@@ -98,7 +118,7 @@ impl Server {
         // a run takes tens of seconds, which makes this negligible.
         let client = match Client::new(&host.base_url) {
             Ok(client) => client,
-            Err(err) => return Ok(fail(err.render(messages))),
+            Err(err) => return Ok(preflight_failure(vec![err.render(messages)], messages)),
         };
 
         let root = match output_root(
@@ -108,16 +128,19 @@ impl Server {
             messages,
         ) {
             Ok(root) => root,
-            Err(err) => return Ok(fail(err)),
+            Err(err) => return Ok(preflight_failure(vec![err], messages)),
         };
 
         let timeout_seconds = match explicit_timeout.or(recipe_timeout) {
             None => loaded.setting.timings.timeout_seconds,
             Some(0) => {
-                return Ok(fail(fill(
-                    &messages.tools.timeout_must_be_positive,
-                    &[("value", "0")],
-                )));
+                return Ok(preflight_failure(
+                    vec![fill(
+                        &messages.tools.timeout_must_be_positive,
+                        &[("value", "0")],
+                    )],
+                    messages,
+                ));
             }
             Some(seconds) => seconds,
         };
@@ -142,9 +165,17 @@ impl Server {
         .await
         {
             Ok(output) => Ok(run_success(&output)),
-            Err(failure) => Ok(run_failure(failure.render(messages), failure.output())),
+            Err(failure) => Ok(run_failure(
+                failure.render_errors(messages),
+                failure.output(),
+                &messages.run.multiple_separator,
+            )),
         }
     }
+}
+
+fn preflight_failure(errors: Vec<String>, messages: &Messages) -> CallToolResult {
+    run_failure(errors, None, &messages.run.multiple_separator)
 }
 
 fn missing_arg(key: &str, messages: &Messages) -> String {

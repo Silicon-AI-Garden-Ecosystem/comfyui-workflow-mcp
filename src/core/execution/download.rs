@@ -7,7 +7,7 @@ use tokio::task::JoinSet;
 use crate::config::{Messages, fill};
 use crate::core::comfy::{self, Client};
 use crate::core::error::{ComfyError, RunError};
-use crate::core::result::{OutputFile, extension_of, slot_path};
+use crate::core::result::{extension_of, slot_path};
 use crate::core::retry::with_retry;
 
 // Four downloads in flight hide network latency without flooding a local ComfyUI.
@@ -33,12 +33,6 @@ impl DownloadError {
     }
 }
 
-#[derive(Debug)]
-pub(super) struct DownloadFailure {
-    pub(super) error: RunError,
-    pub(super) files: Vec<OutputFile>,
-}
-
 struct Slot {
     file: comfy::RemoteFile,
     name: String,
@@ -52,7 +46,7 @@ pub(super) async fn download_files(
     deadline: Instant,
     timeout: Duration,
     messages: &Messages,
-) -> Result<Vec<OutputFile>, DownloadFailure> {
+) -> Result<(), RunError> {
     let slots: Vec<Slot> = remote
         .iter()
         .enumerate()
@@ -129,7 +123,6 @@ pub(super) async fn download_files(
         }
     }
 
-    let mut files = Vec::with_capacity(slots.len());
     let mut failures = Vec::new();
     for (index, slot) in slots.iter().enumerate() {
         let error = match outcomes[index].take() {
@@ -141,29 +134,22 @@ pub(super) async fn download_files(
                     .unwrap_or_else(|| messages.run.download_skipped.clone()),
             ),
         };
-        if let Some(detail) = &error {
+        if let Some(detail) = error {
             failures.push(fill(
                 &messages.run.download_failed,
                 &[
                     ("name", &slot.name),
                     ("path", &slot.path.display().to_string()),
-                    ("detail", detail),
+                    ("detail", &detail),
                 ],
             ));
         }
-        files.push(OutputFile {
-            name: slot.name.clone(),
-            error,
-        });
     }
 
     if failures.is_empty() {
-        Ok(files)
+        Ok(())
     } else {
-        Err(DownloadFailure {
-            error: RunError::Multiple(failures),
-            files,
-        })
+        Err(RunError::Multiple(failures))
     }
 }
 
@@ -318,7 +304,7 @@ mod tests {
         let client = Client::new(&format!("http://{addr}")).unwrap();
         let remote = vec![remote("a.png"), remote("b.png")];
 
-        let files = download_files(
+        download_files(
             &client,
             &remote,
             dir.path(),
@@ -329,19 +315,6 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(
-            files,
-            vec![
-                OutputFile {
-                    name: "0.png".to_string(),
-                    error: None,
-                },
-                OutputFile {
-                    name: "1.png".to_string(),
-                    error: None,
-                },
-            ]
-        );
         assert_eq!(std::fs::read(dir.path().join("0.png")).unwrap(), b"first");
         assert_eq!(std::fs::read(dir.path().join("1.png")).unwrap(), b"second");
         server.join().unwrap();
@@ -366,7 +339,7 @@ mod tests {
         let mut messages = builtin().clone();
         messages.run.download_failed = "CUSTOM {name} | {path} | {detail}".to_string();
 
-        let failure = download_files(
+        let error = download_files(
             &client,
             &[remote("bad.png")],
             dir.path(),
@@ -377,20 +350,15 @@ mod tests {
         .await
         .unwrap_err();
 
-        let text = failure.error.render(&messages);
+        let errors = error.render_errors(&messages);
+        assert_eq!(errors.len(), 1);
+        let text = error.render(&messages);
         let expected = dir.path().join("0.png");
         assert!(text.starts_with("CUSTOM 0.png | "), "{text}");
         assert!(text.contains(&expected.display().to_string()), "{text}");
         assert!(text.contains("no such output file"), "{text}");
         assert!(!expected.exists(), "partial output must be removed");
-        assert_eq!(failure.files.len(), 1);
-        assert_eq!(failure.files[0].name, "0.png");
-        let detail = failure.files[0]
-            .error
-            .as_deref()
-            .expect("failed output must carry an error");
-        assert!(!detail.is_empty());
-        assert!(detail.contains("no such output file"), "{detail}");
+        assert!(errors[0].contains("no such output file"), "{}", errors[0]);
         server.join().unwrap();
     }
 
@@ -407,7 +375,7 @@ mod tests {
         let client = Client::new(&format!("http://{addr}")).unwrap();
         let remote = vec![remote("bad.png"), remote("good.png")];
 
-        let failure = download_files(
+        let error = download_files(
             &client,
             &remote,
             dir.path(),
@@ -418,20 +386,13 @@ mod tests {
         .await
         .unwrap_err();
 
-        let text = failure.error.render(builtin());
+        let errors = error.render_errors(builtin());
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].contains("0.png"), "{}", errors[0]);
+        let text = error.render(builtin());
         assert!(text.contains("0.png"), "{text}");
         assert!(!dir.path().join("0.png").exists());
         assert_eq!(std::fs::read(dir.path().join("1.png")).unwrap(), b"good");
-        assert_eq!(failure.files.len(), 2);
-        assert_eq!(failure.files[0].name, "0.png");
-        assert!(failure.files[0].error.is_some());
-        assert_eq!(
-            failure.files[1],
-            OutputFile {
-                name: "1.png".to_string(),
-                error: None,
-            }
-        );
         server.join().unwrap();
     }
 
@@ -454,7 +415,7 @@ mod tests {
             remote("d.png"),
         ];
 
-        let failure = download_files(
+        let error = download_files(
             &client,
             &remote,
             dir.path(),
@@ -465,18 +426,17 @@ mod tests {
         .await
         .unwrap_err();
 
-        assert_eq!(failure.files.len(), 5);
-        assert!(failure.files[0].error.is_some());
-        for file in &failure.files[1..4] {
-            assert_eq!(file.error, None);
-        }
-        let skipped = failure.files[4]
-            .error
-            .as_deref()
-            .expect("unstarted output must carry an error");
-        assert_eq!(skipped, builtin().run.download_skipped);
+        let errors = error.render_errors(builtin());
+        assert_eq!(errors.len(), 2);
+        assert!(errors[0].contains("0.png"), "{}", errors[0]);
+        assert!(errors[1].contains("4.png"), "{}", errors[1]);
+        assert!(
+            errors[1].contains(&builtin().run.download_skipped),
+            "{}",
+            errors[1]
+        );
         assert!(!dir.path().join("4.png").exists());
-        let text = failure.error.render(builtin());
+        let text = error.render(builtin());
         assert!(text.contains("4.png"), "{text}");
         assert!(text.contains(&builtin().run.download_skipped), "{text}");
         server.join().unwrap();

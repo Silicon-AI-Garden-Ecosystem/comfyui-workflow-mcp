@@ -1,5 +1,6 @@
 //! One run is one directory of artifacts,
-//! and the result carries that directory plus each expected output.
+//! the result carries that directory plus the files actually present there,
+//! and failures report their errors directly without waiting for a file read.
 //! The server keeps no queue, no lock and no run state:
 //! ComfyUI serializes its own queue,
 //! and a second scheduler could only ever disagree with it.
@@ -20,7 +21,7 @@ use crate::core::result::{RunFailure, RunOutput, create_run_dir};
 mod download;
 mod upload;
 
-/// Returns the directory and every expected output:
+/// Returns the directory and the files actually present there:
 /// drawn values stay in the artifacts, not in the response.
 pub(crate) async fn execute(
     client: &Client,
@@ -64,7 +65,7 @@ pub(crate) async fn execute(
         .map_err(|err| RunError::io(host_root.clone(), err))?;
     let dir = std::fs::canonicalize(&dir).map_err(|err| RunError::io(dir.clone(), err))?;
     if let Err(err) = write_recipe(&dir, workflow, params, root, timeout) {
-        return Err(failure_without_files(err, &dir));
+        return Err(failure_at(err, &dir));
     }
 
     // Uploads start the remote phase; failures from here keep the run directory and recipe.
@@ -88,14 +89,14 @@ pub(crate) async fn execute(
             } else {
                 err
             };
-            return Err(failure_without_files(err, &dir));
+            return Err(failure_at(err, &dir));
         }
     };
     if let Err(pointer) = overrides::apply_files(&mut prompt, &names) {
-        return Err(failure_without_files(RunError::MissingField(pointer), &dir));
+        return Err(failure_at(RunError::MissingField(pointer), &dir));
     }
     if let Err(err) = write_workflow(&dir, &prompt) {
-        return Err(failure_without_files(err, &dir));
+        return Err(failure_at(err, &dir));
     }
 
     let submitted = match phase(
@@ -109,7 +110,7 @@ pub(crate) async fn execute(
         Ok(submitted) => submitted,
         Err(err) => {
             tracing::warn!(dir = %dir.display(), error = %err, "submit failed");
-            return Err(failure_without_files(err, &dir));
+            return Err(failure_at(err, &dir));
         }
     };
     tracing::info!(
@@ -130,7 +131,7 @@ pub(crate) async fn execute(
     .await
     {
         Ok(entry) => entry,
-        Err(err) => return Err(failure_without_files(err.into(), &dir)),
+        Err(err) => return Err(failure_at(err.into(), &dir)),
     };
 
     let remote = comfy::collect_files(&entry.outputs);
@@ -140,38 +141,21 @@ pub(crate) async fn execute(
         "execution finished"
     );
 
-    let files =
-        match download::download_files(client, &remote, &dir, deadline, timeout, messages).await {
-            Ok(files) => files,
-            Err(failure) => {
-                return Err(RunFailure::with_output(
-                    failure.error,
-                    RunOutput {
-                        dir: dir.clone(),
-                        files: failure.files,
-                    },
-                ));
-            }
-        };
-    let written = files.iter().filter(|file| file.error.is_none()).count();
+    download::download_files(client, &remote, &dir, deadline, timeout, messages)
+        .await
+        .map_err(|err| failure_at(err, &dir))?;
+    let output = RunOutput::from_dir(&dir);
     tracing::info!(
         dir = %dir.display(),
-        written,
-        total = files.len(),
+        files = output.files.len(),
         "run directory ready"
     );
 
-    Ok(RunOutput { dir, files })
+    Ok(output)
 }
 
-fn failure_without_files(error: RunError, dir: &Path) -> RunFailure {
-    RunFailure::with_output(
-        error,
-        RunOutput {
-            dir: dir.to_path_buf(),
-            files: Vec::new(),
-        },
-    )
+fn failure_at(error: RunError, dir: &Path) -> RunFailure {
+    RunFailure::with_output(error, RunOutput::from_dir(dir))
 }
 
 async fn poll(

@@ -170,7 +170,7 @@ fn tool_text_comes_from_the_config() {
         run["description"]
             .as_str()
             .unwrap()
-            .contains("absolute path")
+            .contains("files actually present")
     );
 
     let detail: Json = body_of(&session, 3);

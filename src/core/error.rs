@@ -12,7 +12,7 @@ use crate::config::{Messages, builtin, fill};
 pub(super) enum RunError {
     Params(ParamError),
     Comfy(ComfyError),
-    /// Independent failures: pre-flight checks report all of them at once, not the first.
+    /// Independent failures stay separate for structured errors, one rendered error per entry.
     Multiple(Vec<String>),
     /// The whole run is bounded by one deadline:
     /// a stalled connection must not outlive the configured limit,
@@ -38,25 +38,29 @@ impl RunError {
         }
     }
 
-    /// Every branch defers to `[messages]`,
-    /// the legacy `Display` below uses the builtin copy,
-    /// so logs and the tests that predate the table keep their exact wording.
-    pub(super) fn render(&self, messages: &Messages) -> String {
+    /// Every branch defers to `[messages]`;
+    /// `Display` uses the builtin copy so logs and tests can render without a config handle.
+    pub(super) fn render_errors(&self, messages: &Messages) -> Vec<String> {
         let run = &messages.run;
         match self {
-            Self::Params(err) => err.render(messages),
-            Self::Comfy(err) => err.render(messages),
-            Self::Multiple(items) => items.join(&run.multiple_separator),
-            Self::Timeout { stage, seconds } => fill(
+            Self::Params(err) => err.render_errors(messages),
+            Self::Comfy(err) => vec![err.render(messages)],
+            Self::Multiple(items) => items.clone(),
+            Self::Timeout { stage, seconds } => vec![fill(
                 &run.timeout,
                 &[("seconds", &seconds.to_string()), ("stage", stage)],
-            ),
-            Self::MissingField(pointer) => fill(&run.missing_field, &[("pointer", pointer)]),
-            Self::Io { path, detail } => fill(
+            )],
+            Self::MissingField(pointer) => vec![fill(&run.missing_field, &[("pointer", pointer)])],
+            Self::Io { path, detail } => vec![fill(
                 &run.io,
                 &[("path", &path.display().to_string()), ("detail", detail)],
-            ),
+            )],
         }
+    }
+
+    pub(super) fn render(&self, messages: &Messages) -> String {
+        self.render_errors(messages)
+            .join(&messages.run.multiple_separator)
     }
 }
 
@@ -106,13 +110,30 @@ pub(super) enum ParamError {
     },
     /// A defect in the workflow JSON, not in the model's arguments: only the author can fix it.
     BadTarget { param: String, pointer: String },
+    /// Independent argument failures are reported together so one retry can fix all of them.
+    Multiple(Vec<ParamError>),
 }
 
 impl ParamError {
     /// The wording lives in `[messages]`,
     /// this only decides which template and which arguments.
     /// Lists share one separator, so a translation stays consistent.
+    pub(super) fn render_errors(&self, messages: &Messages) -> Vec<String> {
+        match self {
+            Self::Multiple(items) => items
+                .iter()
+                .flat_map(|err| err.render_errors(messages))
+                .collect(),
+            _ => vec![self.render_one(messages)],
+        }
+    }
+
     pub(super) fn render(&self, messages: &Messages) -> String {
+        self.render_errors(messages)
+            .join(&messages.run.multiple_separator)
+    }
+
+    fn render_one(&self, messages: &Messages) -> String {
         let params = &messages.params;
         let separator = messages.list_separator.as_str();
         match self {
@@ -179,6 +200,11 @@ impl ParamError {
                 &params.bad_target,
                 &[("param", param), ("pointer", pointer)],
             ),
+            Self::Multiple(items) => items
+                .iter()
+                .map(|err| err.render(messages))
+                .collect::<Vec<_>>()
+                .join(&messages.run.multiple_separator),
         }
     }
 }

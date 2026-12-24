@@ -59,7 +59,7 @@ fn writes_deep_paths_and_subgraph_ids() {
 }
 
 #[test]
-fn unknown_param_lists_all_allowed_names_sorted() {
+fn unknown_and_missing_params_are_reported_together() {
     let m = manifest(&[
         ("beta", param(&["6", "inputs", "text"], ParamType::String)),
         (
@@ -73,10 +73,15 @@ fn unknown_param_lists_all_allowed_names_sorted() {
         .expect_err("an unknown parameter must be rejected");
     assert_eq!(
         err,
-        ParamError::Unknown {
-            unknown: vec!["gamma".to_string(), "zeta".to_string()],
-            allowed: vec!["alpha".to_string(), "beta".to_string()],
-        }
+        ParamError::Multiple(vec![
+            ParamError::Unknown {
+                unknown: vec!["gamma".to_string(), "zeta".to_string()],
+                allowed: vec!["alpha".to_string(), "beta".to_string()],
+            },
+            ParamError::Missing {
+                items: vec![("alpha".to_string(), None), ("beta".to_string(), None),],
+            },
+        ])
     );
 }
 
@@ -97,6 +102,74 @@ fn missing_required_lists_every_item_with_description() {
                 ("steps".to_string(), None),
             ],
         }
+    );
+}
+
+#[test]
+fn independent_validation_errors_are_reported_together() {
+    let mut cfg = param(&["3", "inputs", "cfg"], ParamType::Float);
+    cfg.range = Some((1.0, 10.0));
+    let model = param(&["4", "inputs", "model"], ParamType::String);
+    let prompt = param(&["6", "inputs", "prompt"], ParamType::String);
+    let steps = param(&["3", "inputs", "steps"], ParamType::Integer);
+    let mut style = param(&["6", "inputs", "text"], ParamType::String);
+    style.values = Some(vec!["a".to_string(), "b".to_string()]);
+    let m = manifest(&[
+        ("cfg", cfg),
+        ("model", model),
+        ("prompt", prompt),
+        ("steps", steps),
+        ("style", style),
+    ]);
+    let params = json!({
+        "cfg": 99.0,
+        "model": "x",
+        "steps": "many",
+        "style": "c",
+        "extra": true
+    });
+    let mut rng = counter();
+    let err = resolve(&m, &json(), Some(params.as_object().unwrap()), &mut rng)
+        .expect_err("all parameter errors should be reported");
+    let ParamError::Multiple(items) = &err else {
+        panic!("expected multiple errors, got {err:?}");
+    };
+    assert_eq!(items.len(), 6);
+    assert!(matches!(&items[0], ParamError::Unknown { .. }));
+    assert!(matches!(&items[1], ParamError::Missing { .. }));
+    assert!(matches!(
+        &items[2],
+        ParamError::OutOfRange { param, .. } if param == "cfg"
+    ));
+    assert!(matches!(
+        &items[3],
+        ParamError::BadTarget { param, .. } if param == "model"
+    ));
+    assert!(matches!(
+        &items[4],
+        ParamError::TypeMismatch { param, .. } if param == "steps"
+    ));
+    assert!(matches!(
+        &items[5],
+        ParamError::NotInEnum { param, .. } if param == "style"
+    ));
+
+    let rendered = err.render_errors(crate::config::builtin());
+    assert_eq!(rendered.len(), 6);
+    assert!(rendered[0].contains("extra"), "{rendered:?}");
+    assert!(rendered[1].contains("prompt"), "{rendered:?}");
+    assert!(
+        rendered[2].contains("cfg") && rendered[2].contains("99"),
+        "{rendered:?}"
+    );
+    assert!(rendered[3].contains("model"), "{rendered:?}");
+    assert!(
+        rendered[4].contains("steps") && rendered[4].contains("integer"),
+        "{rendered:?}"
+    );
+    assert!(
+        rendered[5].contains("style") && rendered[5].contains("a, b"),
+        "{rendered:?}"
     );
 }
 

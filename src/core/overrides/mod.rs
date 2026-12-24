@@ -49,16 +49,30 @@ pub(super) fn resolve(
 ) -> Result<Resolved, ParamError> {
     let empty = Map::new();
     let params = params.unwrap_or(&empty);
-    validate_request(manifest, params)?;
+    // Collect every caller-fixable error before hooks can mutate the prompt,
+    // so one retry can fix all arguments.
+    let mut errors = validate_request(manifest, params);
 
     let mut out = json.clone();
     let mut files = Vec::new();
-    apply_values(manifest, &mut out, &mut files, params, rng)?;
+    apply_values(manifest, &mut out, &mut files, params, rng, &mut errors);
+    if !errors.is_empty() {
+        return Err(collapse(errors));
+    }
     apply_hooks(manifest, &mut out, params)?;
     Ok(Resolved { json: out, files })
 }
 
-fn validate_request(manifest: &Manifest, params: &Map<String, Json>) -> Result<(), ParamError> {
+fn collapse(mut errors: Vec<ParamError>) -> ParamError {
+    if errors.len() == 1 {
+        errors.pop().expect("one error")
+    } else {
+        ParamError::Multiple(errors)
+    }
+}
+
+fn validate_request(manifest: &Manifest, params: &Map<String, Json>) -> Vec<ParamError> {
+    let mut errors = Vec::new();
     let mut unknown: Vec<String> = params
         .keys()
         .filter(|key| !manifest.params.contains_key(*key))
@@ -66,7 +80,7 @@ fn validate_request(manifest: &Manifest, params: &Map<String, Json>) -> Result<(
         .collect();
     if !unknown.is_empty() {
         unknown.sort();
-        return Err(ParamError::Unknown {
+        errors.push(ParamError::Unknown {
             unknown,
             allowed: manifest.params.keys().cloned().collect(),
         });
@@ -79,9 +93,9 @@ fn validate_request(manifest: &Manifest, params: &Map<String, Json>) -> Result<(
         .map(|(name, param)| (name.clone(), param.description.clone()))
         .collect();
     if !missing.is_empty() {
-        return Err(ParamError::Missing { items: missing });
+        errors.push(ParamError::Missing { items: missing });
     }
-    Ok(())
+    errors
 }
 
 fn apply_values(
@@ -90,17 +104,19 @@ fn apply_values(
     files: &mut Vec<FileSlot>,
     params: &Map<String, Json>,
     rng: &mut dyn FnMut() -> u64,
-) -> Result<(), ParamError> {
+    errors: &mut Vec<ParamError>,
+) {
     for (name, param) in &manifest.params {
         match params.get(name) {
             Some(value) => {
                 // An explicit value always beats a random draw, `0` included.
                 if !param.ty.accepts(value) {
-                    return Err(ParamError::TypeMismatch {
+                    errors.push(ParamError::TypeMismatch {
                         param: name.clone(),
                         expected: param.ty.as_str(),
                         got: json_kind(value),
                     });
+                    continue;
                 }
                 if param.ty == ParamType::File {
                     files.push(FileSlot {
@@ -110,15 +126,29 @@ fn apply_values(
                     continue;
                 }
                 let value = coerce(param.ty, value);
-                check_range(name, param, &value)?;
-                check_enum(name, param, &value)?;
-                write(out, name, param, value)?;
+                if let Err(err) = check_range(name, param, &value) {
+                    errors.push(err);
+                    continue;
+                }
+                if let Err(err) = check_enum(name, param, &value) {
+                    errors.push(err);
+                    continue;
+                }
+                if let Err(err) = write(out, name, param, value) {
+                    errors.push(err);
+                }
             }
             None if param.random => {
                 // The draw stays inside the declared range or enum:
                 // it must be a value the workflow accepts.
-                let value = sample(name, param, rng)?;
-                write(out, name, param, value)?;
+                match sample(name, param, rng) {
+                    Ok(value) => {
+                        if let Err(err) = write(out, name, param, value) {
+                            errors.push(err);
+                        }
+                    }
+                    Err(err) => errors.push(err),
+                }
             }
             None => {
                 // The default is applied like any other value,
@@ -133,14 +163,13 @@ fn apply_values(
                                 path: path.to_string(),
                             });
                         }
-                    } else {
-                        write(out, name, param, default.clone())?;
+                    } else if let Err(err) = write(out, name, param, default.clone()) {
+                        errors.push(err);
                     }
                 }
             }
         }
     }
-    Ok(())
 }
 
 fn apply_hooks(

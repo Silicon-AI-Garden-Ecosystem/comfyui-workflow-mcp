@@ -68,6 +68,15 @@ fn recipe_file_merges_with_explicit_arguments_before_snapshotting() {
     let output_dir = response["result"]["structuredContent"]["output_dir"]
         .as_str()
         .unwrap();
+    assert_eq!(
+        response["result"]["structuredContent"]["files"],
+        json!(["recipe.json", "workflow.json", "0.png"])
+    );
+    assert!(
+        response["result"]["structuredContent"]
+            .get("errors")
+            .is_none()
+    );
     let output_dir = Path::new(output_dir);
     assert!(
         output_dir.starts_with(&explicit_output),
@@ -118,7 +127,19 @@ fn missing_arguments_and_bad_recipe_files_fail_without_a_run_directory() {
     assert_eq!(response["result"]["isError"], true);
     let text = text_of(response);
     assert!(text.contains("host_name is required"), "{text}");
+    assert!(text.contains("workflow_name is required"), "{text}");
     assert!(text.contains("recipe_file"), "{text}");
+    let structured = &response["result"]["structuredContent"];
+    assert!(structured.get("output_dir").is_none(), "{structured}");
+    assert!(structured.get("files").is_none(), "{structured}");
+    let errors = structured["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    let joined = errors
+        .iter()
+        .map(|error| error.as_str().unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(text, joined);
 
     let response = response_for(&session, 4);
     assert_eq!(response["result"]["isError"], true);
@@ -126,6 +147,10 @@ fn missing_arguments_and_bad_recipe_files_fail_without_a_run_directory() {
     assert!(text.contains("invalid recipe file"), "{text}");
     assert!(text.contains(&recipe_path.display().to_string()), "{text}");
     assert!(text.contains("null"), "{text}");
+    let structured = &response["result"]["structuredContent"];
+    assert!(structured.get("output_dir").is_none(), "{structured}");
+    assert!(structured.get("files").is_none(), "{structured}");
+    assert_eq!(structured["errors"], json!([text]));
     // Startup creates the configured output root; no run directory may be added under it.
     assert_eq!(
         std::fs::read_dir(dir.path().join("out")).unwrap().count(),
@@ -154,7 +179,10 @@ fn local_file_failure_happens_before_the_run_directory_exists() {
     let text = text_of(response);
     assert!(text.contains("file not found"), "{text}");
     assert!(text.contains(&missing.display().to_string()), "{text}");
-    assert!(response["result"].get("structuredContent").is_none());
+    assert_eq!(
+        response["result"]["structuredContent"],
+        json!({ "errors": [text] })
+    );
     assert_eq!(
         std::fs::read_dir(dir.path().join("out")).unwrap().count(),
         0
@@ -195,7 +223,10 @@ fn upload_failure_keeps_recipe_json_without_workflow_json() {
     assert_eq!(response["result"]["isError"], true);
     let structured = &response["result"]["structuredContent"];
     let output_dir = Path::new(structured["output_dir"].as_str().unwrap());
-    assert_eq!(structured["files"], json!([]));
+    assert_eq!(structured["files"], json!(["recipe.json"]));
+    let errors = structured["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].as_str().unwrap().contains("upload"), "{errors:?}");
     assert!(output_dir.join("recipe.json").exists());
     assert!(!output_dir.join("workflow.json").exists());
 
@@ -232,7 +263,13 @@ fn submit_failure_keeps_recipe_and_workflow_json() {
     assert_eq!(response["result"]["isError"], true);
     let structured = &response["result"]["structuredContent"];
     let output_dir = Path::new(structured["output_dir"].as_str().unwrap());
-    assert_eq!(structured["files"], json!([]));
+    assert_eq!(structured["files"], json!(["recipe.json", "workflow.json"]));
+    let errors = structured["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].as_str().unwrap().contains("submit failed"),
+        "{errors:?}"
+    );
     assert!(output_dir.join("recipe.json").exists());
     assert!(output_dir.join("workflow.json").exists());
 }
@@ -347,6 +384,10 @@ fn recipe_scalar_values_are_validated_after_merge() {
     let text = text_of(response);
     assert!(text.contains("output_path must be absolute"), "{text}");
     assert!(text.contains("relative/out"), "{text}");
+    assert_eq!(
+        response["result"]["structuredContent"],
+        json!({ "errors": [text] })
+    );
 
     let response = response_for(&session, 4);
     assert_eq!(response["result"]["isError"], true);
@@ -356,6 +397,10 @@ fn recipe_scalar_values_are_validated_after_merge() {
         "{text}"
     );
     assert!(text.contains("0"), "{text}");
+    assert_eq!(
+        response["result"]["structuredContent"],
+        json!({ "errors": [text] })
+    );
     assert_eq!(
         std::fs::read_dir(dir.path().join("out")).unwrap().count(),
         0
