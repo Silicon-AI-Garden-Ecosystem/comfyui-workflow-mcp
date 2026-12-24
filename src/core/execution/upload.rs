@@ -22,22 +22,32 @@ struct LocatedFile {
     name: String,
 }
 
+pub(super) struct PreparedFiles {
+    located: Vec<LocatedFile>,
+}
+
+pub(super) async fn prepare_files(
+    files: &[FileSlot],
+    messages: &Messages,
+) -> Result<PreparedFiles, RunError> {
+    Ok(PreparedFiles {
+        located: locate_files(files, messages).await?,
+    })
+}
+
 // Uploading is content-addressed:
 // identical bytes always get the same name,
-// so one file named by two parameters is hashed once and uploaded once.
-// Hashing finishes before any upload starts,
-// so a local problem is reported without touching the network.
+// so a file named by two parameters is hashed once and uploaded once.
 pub(super) async fn upload_files(
     client: &Client,
-    files: &[FileSlot],
+    prepared: &PreparedFiles,
     deadline: Instant,
     messages: &Messages,
 ) -> Result<Vec<(String, String)>, RunError> {
-    let located = locate_files(files, messages).await?;
-
+    let located = &prepared.located;
     let mut uploaded = Vec::new();
     let mut failures = Vec::new();
-    for window in unique_files(&located).chunks(UPLOAD_CONCURRENCY) {
+    for window in unique_files(located).chunks(UPLOAD_CONCURRENCY) {
         let mut tasks = JoinSet::new();
         for (name, path) in window {
             let client = client.clone();
@@ -60,7 +70,7 @@ pub(super) async fn upload_files(
     }
 
     let stored_by_name: HashMap<String, String> = uploaded.into_iter().collect();
-    let (named, missing) = attach_names(&located, &stored_by_name, messages);
+    let (named, missing) = attach_names(located, &stored_by_name, messages);
     failures.extend(missing);
     if failures.is_empty() {
         Ok(named)

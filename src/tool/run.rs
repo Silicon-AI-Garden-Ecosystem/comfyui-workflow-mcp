@@ -18,13 +18,18 @@ use crate::core::comfy::Client;
 use crate::core::execution;
 use crate::core::home;
 use crate::core::output::{fail, run_failure, run_success, with_run_output_schema};
+use crate::core::recipe;
 
 use super::{Server, args_schema, unknown_host, unknown_workflow};
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct RunArgs {
-    host_name: String,
-    workflow_name: String,
+    #[serde(default)]
+    host_name: Option<String>,
+    #[serde(default)]
+    workflow_name: Option<String>,
+    #[serde(default)]
+    recipe_file: Option<String>,
     #[serde(default)]
     params: Option<Map<String, Json>>,
     #[serde(default)]
@@ -46,19 +51,44 @@ impl Server {
         };
 
         let messages = &loaded.setting.messages;
-
-        let Some(host) = loaded.workflows.host(&args.host_name) else {
-            return Ok(fail(unknown_host(
-                &loaded.workflows,
-                &args.host_name,
-                messages,
-            )));
+        let RunArgs {
+            host_name,
+            workflow_name,
+            recipe_file,
+            params: explicit_params,
+            output_path,
+            timeout_seconds: explicit_timeout,
+        } = args;
+        let recipe = match recipe_file.as_deref() {
+            Some(raw) => match recipe::load(raw) {
+                Ok(recipe) => recipe,
+                Err(err) => return Ok(fail(err.render(messages))),
+            },
+            None => recipe::Recipe::default(),
         };
-        let Some(workflow) = loaded.workflows.get(&args.host_name, &args.workflow_name) else {
+        let recipe::Recipe {
+            host_name: recipe_host,
+            workflow_name: recipe_workflow,
+            params: recipe_params,
+            output_path: recipe_output,
+            timeout_seconds: recipe_timeout,
+        } = recipe;
+
+        let Some(host_name) = host_name.or(recipe_host) else {
+            return Ok(fail(missing_arg("host_name", messages)));
+        };
+        let Some(workflow_name) = workflow_name.or(recipe_workflow) else {
+            return Ok(fail(missing_arg("workflow_name", messages)));
+        };
+
+        let Some(host) = loaded.workflows.host(&host_name) else {
+            return Ok(fail(unknown_host(&loaded.workflows, &host_name, messages)));
+        };
+        let Some(workflow) = loaded.workflows.get(&host_name, &workflow_name) else {
             return Ok(fail(unknown_workflow(
                 &loaded.workflows,
-                &args.host_name,
-                &args.workflow_name,
+                &host_name,
+                &workflow_name,
                 messages,
             )));
         };
@@ -72,7 +102,7 @@ impl Server {
         };
 
         let root = match output_root(
-            args.output_path.as_deref(),
+            output_path.as_deref().or(recipe_output.as_deref()),
             &loaded.setting.paths.output_dir,
             &home::dir(),
             messages,
@@ -81,7 +111,7 @@ impl Server {
             Err(err) => return Ok(fail(err)),
         };
 
-        let timeout_seconds = match args.timeout_seconds {
+        let timeout_seconds = match explicit_timeout.or(recipe_timeout) {
             None => loaded.setting.timings.timeout_seconds,
             Some(0) => {
                 return Ok(fail(fill(
@@ -93,6 +123,7 @@ impl Server {
         };
         let timeout = Duration::from_secs(timeout_seconds);
         let poll_interval = Duration::from_millis(loaded.setting.timings.poll_interval_ms);
+        let params = recipe::merge_params(&recipe_params, explicit_params.as_ref());
 
         tracing::info!(
             host = %workflow.host,
@@ -102,7 +133,7 @@ impl Server {
         match execution::execute(
             &client,
             workflow,
-            args.params.as_ref(),
+            &params,
             &root,
             timeout,
             poll_interval,
@@ -116,6 +147,10 @@ impl Server {
     }
 }
 
+fn missing_arg(key: &str, messages: &Messages) -> String {
+    fill(&messages.tools.missing_arg, &[("key", key)])
+}
+
 pub(super) fn tool(descriptions: &Descriptions) -> Tool {
     with_run_output_schema(Tool::new(
         "run",
@@ -123,6 +158,8 @@ pub(super) fn tool(descriptions: &Descriptions) -> Tool {
         args_schema::<RunArgs>(&[
             ("host_name", &descriptions.host_name_arg),
             ("workflow_name", &descriptions.workflow_name_arg),
+            ("params", &descriptions.params_arg),
+            ("recipe_file", &descriptions.recipe_file_arg),
             ("output_path", &descriptions.output_path_arg),
             ("timeout_seconds", &descriptions.timeout_seconds_arg),
         ]),

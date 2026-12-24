@@ -61,6 +61,36 @@ pub(super) fn write_config_for(dir: &Path, workflows: &Path, extra: &str) -> Pat
     path
 }
 
+pub(super) fn write_host_url(dir: &Path, base_url: &str) {
+    std::fs::write(
+        dir.join("env.toml"),
+        format!(
+            "[[hosts]]\nname = \"local\"\ndescription = \"test host\"\nbase_url = \"{base_url}\"\n"
+        ),
+    )
+    .unwrap();
+}
+
+pub(super) fn history_body(files: &[(&str, &str)]) -> Vec<u8> {
+    let images: Vec<Json> = files
+        .iter()
+        .map(|(filename, kind)| {
+            serde_json::json!({
+                "filename": filename,
+                "subfolder": "",
+                "type": kind,
+            })
+        })
+        .collect();
+    serde_json::to_vec(&serde_json::json!({
+        "p1": {
+            "outputs": { "7": { "images": images } },
+            "status": { "status_str": "success", "completed": true, "messages": [] }
+        }
+    }))
+    .unwrap()
+}
+
 // Appends a table after `[descriptions]`,
 // a fresh header keeps the previous keys where they were,
 // so a test can override one message without restating the rest.

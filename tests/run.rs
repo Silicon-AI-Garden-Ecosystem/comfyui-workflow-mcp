@@ -29,16 +29,39 @@ fn run_schema_and_early_rejections() {
             .contains("greater than 0")
     );
 
-    // Only the arguments that have no configured fallback are required up front.
+    // A recipe file can supply both names, so no run argument is required up front.
     let required = required_fields(run);
-    assert!(required.contains(&"host_name".to_string()), "{required:?}");
-    assert!(
-        required.contains(&"workflow_name".to_string()),
-        "{required:?}"
-    );
-    for name in ["output_path", "timeout_seconds"] {
+    for name in [
+        "host_name",
+        "workflow_name",
+        "recipe_file",
+        "params",
+        "output_path",
+        "timeout_seconds",
+    ] {
         assert!(!required.contains(&name.to_string()), "{required:?}");
     }
+    assert!(
+        run["description"]
+            .as_str()
+            .unwrap()
+            .contains("override recipe fields")
+    );
+    let recipe_file = &run["inputSchema"]["properties"]["recipe_file"];
+    assert_eq!(recipe_file["type"], serde_json::json!(["string", "null"]));
+    assert!(
+        recipe_file["description"]
+            .as_str()
+            .unwrap()
+            .contains("recipe.json")
+    );
+    let params = &run["inputSchema"]["properties"]["params"];
+    assert!(
+        params["description"]
+            .as_str()
+            .unwrap()
+            .contains("merge recursively")
+    );
 
     // Both rejections happen during validation, so no live ComfyUI is needed.
     let relative = call(
@@ -113,36 +136,6 @@ fn error_text_comes_from_the_config() {
     assert_eq!(text_of(search), "NEED HOST");
 }
 
-fn write_host_url(dir: &std::path::Path, base_url: &str) {
-    std::fs::write(
-        dir.join("env.toml"),
-        format!(
-            "[[hosts]]\nname = \"local\"\ndescription = \"test host\"\nbase_url = \"{base_url}\"\n"
-        ),
-    )
-    .unwrap();
-}
-
-fn history_body(files: &[(&str, &str)]) -> Vec<u8> {
-    let images: Vec<serde_json::Value> = files
-        .iter()
-        .map(|(filename, kind)| {
-            serde_json::json!({
-                "filename": filename,
-                "subfolder": "",
-                "type": kind,
-            })
-        })
-        .collect();
-    serde_json::to_vec(&serde_json::json!({
-        "p1": {
-            "outputs": { "7": { "images": images } },
-            "status": { "status_str": "success", "completed": true, "messages": [] }
-        }
-    }))
-    .unwrap()
-}
-
 #[test]
 fn run_returns_structured_outputs() {
     let history = history_body(&[("good.png", "output")]);
@@ -178,10 +171,21 @@ fn run_returns_structured_outputs() {
         structured["files"],
         serde_json::json!([{ "name": "0.png" }])
     );
+    let output_dir = std::path::Path::new(output_dir);
+    assert_eq!(std::fs::read(output_dir.join("0.png")).unwrap(), b"good");
+    let recipe: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(output_dir.join("recipe.json")).unwrap()).unwrap();
     assert_eq!(
-        std::fs::read(std::path::Path::new(output_dir).join("0.png")).unwrap(),
-        b"good"
+        recipe,
+        serde_json::json!({
+            "host_name": "local",
+            "workflow_name": "image_sdxl_simple",
+            "params": { "prompt": "x" },
+            "output_path": dir.path().join("out").display().to_string(),
+            "timeout_seconds": 5
+        })
     );
+    assert!(output_dir.join("workflow.json").exists());
 }
 
 #[test]

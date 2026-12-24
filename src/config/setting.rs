@@ -54,8 +54,10 @@ pub(crate) struct Descriptions {
     pub(crate) run_tool: String,
     pub(crate) host_name_arg: String,
     pub(crate) workflow_name_arg: String,
+    pub(crate) params_arg: String,
     pub(crate) output_path_arg: String,
     pub(crate) timeout_seconds_arg: String,
+    pub(crate) recipe_file_arg: String,
     pub(crate) hint_hosts: String,
     pub(crate) hint_workflows: String,
 }

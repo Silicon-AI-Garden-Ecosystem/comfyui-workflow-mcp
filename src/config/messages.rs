@@ -11,6 +11,7 @@ pub(crate) struct Messages {
     pub(crate) list_separator: String,
     pub(crate) params: ParamMessages,
     pub(crate) files: FileMessages,
+    pub(crate) recipe: RecipeMessages,
     pub(crate) comfy: ComfyMessages,
     pub(crate) run: RunMessages,
     pub(crate) tools: ToolMessages,
@@ -38,6 +39,17 @@ pub(crate) struct FileMessages {
     pub(crate) not_found: String,
     pub(crate) not_a_file: String,
     pub(crate) read: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RecipeMessages {
+    pub(crate) not_absolute: String,
+    pub(crate) not_found: String,
+    pub(crate) not_a_file: String,
+    pub(crate) read: String,
+    pub(crate) too_large: String,
+    pub(crate) invalid: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -81,6 +93,7 @@ pub(crate) struct ToolMessages {
     pub(crate) output_path_empty: String,
     pub(crate) output_path_not_absolute: String,
     pub(crate) timeout_must_be_positive: String,
+    pub(crate) missing_arg: String,
 }
 
 /// Replaces `{name}` with the matching argument and leaves unknown placeholders untouched:

@@ -14,6 +14,7 @@ use crate::config::{Messages, Workflow};
 use crate::core::comfy::{self, Client};
 use crate::core::error::{ComfyError, RunError, Stage};
 use crate::core::overrides;
+use crate::core::recipe;
 use crate::core::result::{RunFailure, RunOutput, create_run_dir};
 
 mod download;
@@ -24,7 +25,7 @@ mod upload;
 pub(crate) async fn execute(
     client: &Client,
     workflow: &Workflow,
-    params: Option<&Map<String, Json>>,
+    params: &Map<String, Json>,
     root: &Path,
     timeout: Duration,
     poll_interval: Duration,
@@ -38,32 +39,13 @@ pub(crate) async fn execute(
     } = overrides::resolve(
         &workflow.manifest,
         &workflow.json,
-        params,
+        Some(params),
         &mut overrides::os_rng(),
     )?;
 
-    // Uploads run before the run directory exists:
-    // a missing or unreadable local file must not leave an empty directory behind.
-    let names = match phase(
-        deadline,
-        timeout,
-        &messages.run.stage_upload,
-        upload::upload_files(client, &files, deadline, messages),
-    )
-    .await
-    {
-        Ok(names) => names,
-        Err(err @ RunError::Timeout { .. }) => return Err(err.into()),
-        Err(_) if Instant::now() >= deadline => {
-            return Err(RunError::Timeout {
-                stage: messages.run.stage_upload.clone(),
-                seconds: timeout.as_secs(),
-            }
-            .into());
-        }
-        Err(err) => return Err(err.into()),
-    };
-    overrides::apply_files(&mut prompt, &names).map_err(RunError::MissingField)?;
+    // Local file validation and hashing must finish before the run directory exists:
+    // a missing or unreadable file must not leave an empty directory behind.
+    let prepared = upload::prepare_files(&files, messages).await?;
 
     // Unique within one process only, so a nanosecond timestamp replaces a uuid.
     let nanos = SystemTime::now()
@@ -72,7 +54,7 @@ pub(crate) async fn execute(
         .unwrap_or(1);
     let client_id = format!("comfyui-workflow-mcp-{nanos:x}");
 
-    // The server picks the path and writes the workflow before the submit:
+    // The server picks the path and writes the recipe and workflow before the submit:
     // ComfyUI's history disappears on restart,
     // and a rejected submit must leave the evidence behind.
     // One directory per host and workflow:
@@ -81,6 +63,37 @@ pub(crate) async fn execute(
     let dir = create_run_dir(&host_root, &workflow.name, SystemTime::now())
         .map_err(|err| RunError::io(host_root.clone(), err))?;
     let dir = std::fs::canonicalize(&dir).map_err(|err| RunError::io(dir.clone(), err))?;
+    if let Err(err) = write_recipe(&dir, workflow, params, root, timeout) {
+        return Err(failure_without_files(err, &dir));
+    }
+
+    // Uploads start the remote phase; failures from here keep the run directory and recipe.
+    let names = match phase(
+        deadline,
+        timeout,
+        &messages.run.stage_upload,
+        upload::upload_files(client, &prepared, deadline, messages),
+    )
+    .await
+    {
+        Ok(names) => names,
+        Err(err) => {
+            let err = if matches!(&err, RunError::Timeout { .. }) {
+                err
+            } else if Instant::now() >= deadline {
+                RunError::Timeout {
+                    stage: messages.run.stage_upload.clone(),
+                    seconds: timeout.as_secs(),
+                }
+            } else {
+                err
+            };
+            return Err(failure_without_files(err, &dir));
+        }
+    };
+    if let Err(pointer) = overrides::apply_files(&mut prompt, &names) {
+        return Err(failure_without_files(RunError::MissingField(pointer), &dir));
+    }
     if let Err(err) = write_workflow(&dir, &prompt) {
         return Err(failure_without_files(err, &dir));
     }
@@ -243,6 +256,25 @@ where
             seconds: timeout.as_secs(),
         }),
     }
+}
+
+fn write_recipe(
+    dir: &Path,
+    workflow: &Workflow,
+    params: &Map<String, Json>,
+    root: &Path,
+    timeout: Duration,
+) -> Result<(), RunError> {
+    let path = dir.join(recipe::SNAPSHOT_NAME);
+    let bytes = recipe::snapshot_json(
+        &workflow.host,
+        &workflow.name,
+        params,
+        root,
+        timeout.as_secs(),
+    )
+    .map_err(|err| RunError::io(path.clone(), err))?;
+    std::fs::write(&path, bytes).map_err(|err| RunError::io(path, err))
 }
 
 fn write_workflow(dir: &Path, prompt: &Json) -> Result<(), RunError> {
