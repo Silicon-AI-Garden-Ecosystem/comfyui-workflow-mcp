@@ -1,4 +1,4 @@
-description = "Edit one image, with the option to refer to another image."
+description = "Qwen-Image 2.1: supports editing single images and allows selection of another image as a reference."
 
 [params.prompt]
 description = "Positive prompt."
