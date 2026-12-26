@@ -96,25 +96,29 @@ pub(crate) fn is_integer(value: &Json) -> bool {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Param {
     /// JSON pointer segments, e.g. `["6", "inputs", "text"]`: addressing is exact on purpose,
-    /// because default titles repeat and a semantic match can write the positive prompt into
-    /// the negative one.
+    /// because default titles repeat and a semantic match can write the positive prompt into the negative one.
     pub(crate) target: Vec<String>,
     pub(crate) ty: ParamType,
     pub(crate) default: Option<Json>,
     pub(crate) random: bool,
-    /// A closed interval. The range is part of the contract, so an explicit value is checked
-    /// against it just like a drawn one.
+    /// A closed interval. The range is part of the contract,
+    /// so an explicit value is checked against it just like a drawn one.
     pub(crate) range: Option<(f64, f64)>,
     pub(crate) values: Option<Vec<String>>,
     pub(crate) description: Option<String>,
-    /// Edits that run when the caller leaves this parameter out. Declared by the template
-    /// author, never chosen by the model: an optional input has to disappear from the graph
-    /// as a whole (the link to it included), which no argument value can express.
+    /// Edits selected by each hook's `when` condition (the `default` trigger fires when the caller leaves this parameter out).
+    /// More trigger modes may be added later,
+    /// so `when` stays explicit on each hook instead of encoding one condition in the field itself.
+    /// Declared by the template author, never chosen by the model:
+    /// an optional input has to disappear from the graph as a whole (the link to it included),
+    /// which no argument value can express.
     pub(crate) hooks: Vec<Hook>,
 }
 
-/// Only "default" exists: the parameter was not passed, so the workflow runs on the
-/// value the template was exported with.
+/// The parameter was omitted,
+/// so the workflow runs on the value the template was exported with.
+/// More trigger modes can be added later beside this one,
+/// so each hook stores its `when` condition explicitly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HookWhen {
     Default,
@@ -135,8 +139,10 @@ pub(crate) struct HookSet {
 }
 
 impl Param {
-    /// Absent `default` means required; `default = "random"` counts as optional. A hook is
-    /// not a third behaviour: it runs only on the default branch, so it still needs a default.
+    /// Absent `default` means required; `default = "random"` counts as optional.
+    /// Hook triggers may gain more modes later,
+    /// but hooks only edit the workflow and are not a value source,
+    /// so they do not make a parameter optional by themselves.
     pub(crate) fn required(&self) -> bool {
         self.default.is_none() && !self.random
     }

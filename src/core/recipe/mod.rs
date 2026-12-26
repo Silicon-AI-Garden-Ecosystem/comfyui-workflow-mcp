@@ -2,6 +2,10 @@
 //! keep the effective inputs from one run and change only the few fields or params needed next time.
 //! Explicit arguments override its fields, its params are merged with explicit params,
 //! and the effective values are written to `recipe.json`.
+//! Only supplied inputs are recorded, never manifest defaults, random draws or hook edits:
+//! omitted params stay absent so defaults and random draws can be re-applied on reuse,
+//! and hooks can evaluate what the next run actually supplies as trigger modes expand.
+//! A param present in the recipe counts as supplied rather than omitted.
 //! The resolved prompt for submission stays in `workflow.json`.
 
 use std::path::Path;
